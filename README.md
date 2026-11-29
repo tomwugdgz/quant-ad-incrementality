@@ -1,8 +1,8 @@
 # 量化广告系统与 AI 全流程数智化跟踪分析系统
 
-> **English keywords**: ad incrementality testing system · A/B test sample size calculator · two-proportion z-test · holdout control group · capacity decision engine · Laya System 1 fast inference · Monte Carlo simulation · pDOOH / community media analytics · AI commercialization
+> **English keywords**: demand ontology · ad incrementality testing system · A/B test sample size calculator · two-proportion z-test · holdout control group · capacity decision engine · Laya System 1 fast inference · Monte Carlo simulation · pDOOH / community media analytics · AI commercialization
 >
-> 把「提出假设 → 小范围测试 → 测量真实增量 → 按结果分配产能 → 失败档案」固化成一套可本地运行的闭环系统。
+> 把「需求本体 → 提出假设 → 小范围测试 → 测量真实增量 → 按结果分配产能 → 失败档案」固化成一套可本地运行的闭环系统。
 >
 > Python 3.10+ ／ FastAPI ／ SQLite ／ 原生前端 ／ 可选 Laya System 1 快思维
 
@@ -17,6 +17,7 @@
 ## 目录
 
 - [为什么写这个程序](#为什么写这个程序)
+- [需求本体论](#需求本体论)
 - [核心理念](#核心理念)
 - [系统架构](#系统架构)
 - [快速开始](#快速开始)
@@ -69,6 +70,76 @@ Laya 不是生成式 LLM，而是**非自回归 System 1 决策引擎**：一次
 
 ---
 
+## 需求本体论
+
+### 解决什么痛点
+
+营销行业最大的错位：**最接近消费者的人，往往最后才参与生产决策**。货生产出来后才认真讨论"消费者为什么需要它"，营销被迫替一个已经存在的商品寻找它存在的理由。四步法的第一步"提出假设"如果凭空而来，后面的统计再严谨也可能只是高效地验证一个错问题。
+
+本系统的解法：把「**需求**」升级为一等业务对象。**商品是企业提供的答案，需求才是消费者提出的问题**。假设从需求对象派生，实验结论回写为需求证据——形成「需求 → 假设 → 实验 → 验证/证伪」的本体闭环。
+
+### 需求的完整定义（不止于痛点）
+
+> 需求 = 特定人群 × 特定情境 × 希望实现的功能 / 情绪 / 身份 / 社会关系变化 + 愿意为此做出的取舍
+
+动机四维不必互斥：买昂贵冲锋衣可能同时是防风防水（功能）、安全感（情绪）、表达身份（身份）、进入文化圈层（社会关系）。系统按五要素给需求打完整性分（每项 0.2）：人群、情境、动机、取舍、**含替代品的解法空间**——只列自家商品不看替代品，竞争格局就是残缺的（雨衣案例：自认做雨衣生意，对手是其他雨衣品牌；自认做雨天通勤问题，对手是防雨罩、防水电脑包、打车软件）。
+
+### 证据分级：回应"AI 看到的是需求还是幻觉"
+
+互联网信号 ≠ 真实需求。不同信号的证明力完全不同，且要打折算法与付费热度制造的幻觉：
+
+| 证据层级 | 权重 | 能证明什么 |
+|---|---|---|
+| 点赞 / 互动 | 0.10 | 存在注意力，**不证明购买意愿** |
+| 评论 / 用户原声 | 0.30 | 用户自己陈述了问题（需求存在性） |
+| 主动搜索 | 0.50 | 用户主动表达需求 |
+| 预售 / 加购 | 0.80 | 用钱投票的前置承诺 |
+| 复购 / 付费 | 1.00 | 用钱投票的兑现（最强信号） |
+| 增量实验 | 1.00 | 受控实验带来的因果证据 |
+
+信源折扣：自然产生 ×1.0，算法推荐放大 ×0.6，广告 / 水军 ×0.4。体积饱和函数 `v/(v+100)` 保证 1 万条点赞的价值远小于 100 条点赞的 100 倍。两个自动警告：证据全来自弱信号层 → "存在需求信号，不等于存在商业机会"；正向证据全来自算法 / 付费热度 → "这可能是幻觉而非需求"。
+
+### 状态机与回写
+
+```
+OBSERVED（观察到信号）→ HYPOTHESIZED（已派生假设）→ TESTING（实验中）
+        → VALIDATED（任一实验正向：SCALE/ITERATE）
+        → FALSIFIED（有实验且全部负向：STOP）
+```
+
+`analyze` 接口在决策完成后自动回写：实验结论作为 `experiment` 层证据写入需求对象（SCALE/ITERATE 为正向，其余为负向），需求状态与可信度同步重算，并在响应中返回 `demand_writeback` 快照。
+
+### 需求本体 API
+
+```bash
+# 1) 创建需求对象（动机四维多选）
+curl -X POST http://127.0.0.1:8000/api/demands \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"雨天电瓶车通勤","crowd":"骑电瓶车带电脑的上班族","situation":"下雨的工作日早高峰","motivations":["functional","emotional"],"tradeoff":"愿付溢价但不接受携带不便"}'
+
+# 2) 录入证据（分层 + 信源折扣）
+curl -X POST http://127.0.0.1:8000/api/demands/1/evidence \
+  -H 'Content-Type: application/json' \
+  -d '{"tier":"comment","volume":2000,"source_type":"organic","description":"用户原声：普通雨衣罩不住电脑包"}'
+
+# 3) 录入解法空间（product=候选答案，substitute=替代品）
+curl -X POST http://127.0.0.1:8000/api/demands/1/solutions \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"防水电脑包","kind":"substitute","note":"一劳永逸但贵"}'
+
+# 4) 需求本体图：需求 → 解法 → 假设 → 实验 → 结果全链
+curl http://127.0.0.1:8000/api/demands/1/graph
+
+# 5) 从需求草稿生成假设（四步法第一步不再凭空而来）
+curl -X POST http://127.0.0.1:8000/api/hypotheses \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"...","audience":"...","pain_point":"...","selling_point":"...","expected_result":"...","demand_id":1}'
+```
+
+内置示例即雨衣案例：一条需求、五条解法（含 3 个替代品）、四级证据（1 万点赞为算法放大信源）和一条本体派生假设，前端 Tab 7 可视化全部状态。
+
+---
+
 ## 核心理念
 
 1. **增量优先于归因**：平台归因记录参与者，增量实验测量反事实。决策只认后者。
@@ -77,6 +148,7 @@ Laya 不是生成式 LLM，而是**非自回归 System 1 决策引擎**：一次
 4. **五道硬门禁不可覆盖**：对照组独立、护栏指标、样本量达标、统计显著、业务阈值，任一不过都不能扩量。
 5. **零幻觉**：AI 解读层的每个数字都来自统计引擎；无 API Key 时用规则引擎，绝不编造数据。
 6. **失败可复用**：终止原因、样本、周期、结果、经验教训全部结构化归档。
+7. **需求先于商品**：商品是答案，需求是问题。假设从需求本体派生，实验结论回写验证或证伪需求，量产行为只对已验证的需求开放。
 
 ---
 
@@ -86,9 +158,15 @@ Laya 不是生成式 LLM，而是**非自回归 System 1 决策引擎**：一次
 
 ```mermaid
 flowchart TB
+    subgraph L0["⓪ 需求本体层"]
+        direction TB
+        O["需求对象<br/>人群 × 情境 × 动机四维 × 取舍"]
+        E["证据分级<br/>点赞 0.1 / 评论 0.3 / 搜索 0.5 / 预售 0.8 / 复购 1.0"]
+        SO["解法空间<br/>候选答案 + 替代品"]
+    end
     subgraph L1["① 输入层"]
         direction TB
-        H["假设管理<br/>人群 / 痛点 / 卖点 / 预期"]
+        H["假设管理<br/>从需求草稿派生，人群 / 痛点 / 卖点 / 预期"]
     end
     subgraph L2["② 设计层"]
         direction TB
@@ -114,11 +192,13 @@ flowchart TB
         direction TB
         F["失败档案<br/>可搜索复用"]
     end
+    L0 --> L1
     L1 --> L2
     L2 --> L3
     L3 --> L4
     L4 --> L6
     L4 --> L7
+    L4 -. 实验结论回写为需求证据 .-> L0
     L4 -. 概率信号 .-> LY
     LY -. 冲突则 overridden .-> L4
 ```
@@ -152,7 +232,8 @@ sequenceDiagram
 
 | 模块 | 职责 | 不做什么 |
 |---|---|---|
-| `app.py` | API 路由、示例数据初始化 | 不写统计逻辑 |
+| `demand_ontology.py` | 需求对象、证据分级、幻觉折扣、完整性、状态机、假设草稿 | 不碰存储、不判统计显著性 |
+| `app.py` | API 路由、示例数据初始化、需求回写 | 不写统计逻辑 |
 | `statistics_engine.py` | 样本量、z 检验、CI、MDE 反算、CUPED | 不做业务判断 |
 | `decision_engine.py` | 五道硬门禁、产能决策 | 不碰存储、不调模型 |
 | `laya_client.py` | Laya `/v1/systemone` 契约封装、健康探测 | 不解释结果 |
@@ -165,18 +246,20 @@ sequenceDiagram
 
 ```
 ad-incrementality-lab/
-├── app.py                  # FastAPI 入口 + API 路由 + 示例数据
+├── app.py                  # FastAPI 入口 + API 路由 + 示例数据 + 需求回写
 ├── config.py               # 配置；密钥只读环境变量
 ├── models.py               # Pydantic v2 数据模型
+├── demand_ontology.py      # 需求本体论引擎：证据分级 / 完整性 / 状态机
 ├── statistics_engine.py    # 样本量 / z 检验 / 置信区间 / MDE / CUPED
 ├── decision_engine.py      # 产能决策规则 + 两个纪律
 ├── laya_client.py          # Laya System 1 决策引擎客户端
 ├── fast_decision.py        # 快思维层：秒级快判 + Monte Carlo 数据模拟
 ├── ai_analyzer.py          # AI 解读（规则优先，可选 LLM）
-├── database.py             # SQLite 持久化
-├── static/index.html       # 单页前端（6 个 Tab）
+├── database.py             # SQLite 持久化（含需求 / 证据 / 解法表）
+├── static/index.html       # 单页前端（7 个 Tab）
 ├── tests/test_engines.py   # 统计/决策引擎回归测试
 ├── tests/test_fast.py      # 快思维层测试（假客户端）
+├── tests/test_ontology.py  # 需求本体引擎与回写闭环测试
 ├── requirements.txt
 └── data/ad_lab.sqlite3     # 运行时生成
 ```
@@ -197,10 +280,10 @@ python app.py
 
 浏览器打开 `http://127.0.0.1:8000`。接口文档在 `http://127.0.0.1:8000/docs`。
 
-首次启动自动写入 3 条假设、3 个实验和 1 条失败档案，示例数据只在空库写入，重复启动不会产生重复记录。
+首次启动自动写入示例数据：3 条假设、3 个实验、1 条失败档案，以及雨衣需求本体案例（1 条需求、5 个解法、4 级证据、1 条本体派生假设）。示例数据只在空库写入，重复启动不会产生重复记录。
 
 ```bash
-python -m pytest tests -q         # 21 passed
+python -m pytest tests -q         # 36 passed
 ```
 
 ---
@@ -353,6 +436,9 @@ Laya 是非自回归 System 1 决策引擎（[NandhaKishorM/laya](https://github
 **Q：这套系统适合什么人用？**
 广告投放优化、增长与用户运营、产品实验团队，以及需要向管理层回答「广告到底带来了多少新增销售」的市场负责人。前端为零依赖单页，`python app.py` 即可本地跑通，数据不出本机。
 
+**Q：需求本体论（demand ontology）在这个系统里怎么落地？**
+把「需求」作为一等业务对象存储（人群 × 情境 × 动机四维 × 取舍），证据按「点赞 0.1 → 评论 0.3 → 搜索 0.5 → 预售 0.8 → 复购 1.0」分级并对算法 / 付费信源打折；假设从需求草稿派生（`demand_ontology.draft_hypothesis()`），实验结论自动回写为需求证据并驱动状态机（OBSERVED → HYPOTHESIZED → TESTING → VALIDATED / FALSIFIED）。对应 Palantir 本体论的思路：把数据、逻辑、行动围绕业务对象组织，而不是散落在各自为政的报表里。
+
 ---
 
 ## 作者
@@ -447,9 +533,9 @@ export LAYA_TIMEOUT_SECONDS="2"
 python -m pytest tests -q
 ```
 
-21 项测试，覆盖样本量数量级、z 检验显著性、MDE 往返一致性、CUPED 方差缩减、五类决策分支、Laya 降级路径、冲突覆盖逻辑、模拟可复现性。快思维测试用假客户端，不依赖真实服务。
+36 项测试，覆盖样本量数量级、z 检验显著性、MDE 往返一致性、CUPED 方差缩减、五类决策分支、Laya 降级路径、冲突覆盖逻辑、模拟可复现性，以及需求本体的证据分级排序、体积饱和、信源折扣、幻觉警告、五要素完整性、状态机流转和实验回写闭环。快思维测试用假客户端，数据库测试用临时库，均不依赖外部服务。
 
-当前验证结果：`21 passed`。
+当前验证结果：`36 passed`。
 
 ---
 

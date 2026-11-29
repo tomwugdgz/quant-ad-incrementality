@@ -83,6 +83,7 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
   <button data-tab="decision">4 决策看板</button>
   <button data-tab="archive">5 失败档案</button>
   <button data-tab="fast">6 快思维 Laya 模拟</button>
+  <button data-tab="ontology">7 需求本体</button>
 </nav>
 <main>
 
@@ -216,6 +217,66 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
       <div class="fixed"><button class="primary" id="m-submit">运行模拟</button></div>
     </div>
     <div id="m-result"></div>
+  </div>
+</section>
+
+<section id="ontology">
+  <div class="card">
+    <h2>需求本体</h2>
+    <p class="sub">商品是企业提供的答案，需求是消费者提出的问题。需求 = 特定人群 × 特定情境 × 动机（功能/情绪/身份/社会关系）+ 愿意做的取舍。假设、实验、失败档案都挂在需求对象下。</p>
+    <div class="grid g3">
+      <div><label>需求标题</label><input id="o-title" placeholder="雨天电瓶车通勤：准时到办公室且电脑不淋坏"></div>
+      <div><label>特定人群</label><input id="o-crowd" placeholder="骑电瓶车通勤、随身带电脑的上班族"></div>
+      <div><label>特定情境</label><input id="o-situation" placeholder="下雨的工作日早高峰"></div>
+      <div><label>动机维度（至少选一）</label>
+        <div style="display:flex;gap:10px;padding-top:6px;font-size:13px">
+          <label style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="o-m-functional" style="width:auto">功能</label>
+          <label style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="o-m-emotional" style="width:auto">情绪</label>
+          <label style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="o-m-identity" style="width:auto">身份</label>
+          <label style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="o-m-social" style="width:auto">社会关系</label>
+        </div>
+      </div>
+      <div><label>愿意做的取舍</label><input id="o-tradeoff" placeholder="愿付溢价但不接受携带不便"></div>
+      <div class="fixed" style="display:flex;align-items:flex-end"><button class="primary" id="o-submit">创建需求对象</button></div>
+    </div>
+  </div>
+  <div class="card">
+    <h3>录入证据（不同信号证明力不同）</h3>
+    <p class="sub">1 万条点赞只证明注意力；100 笔预售证明用钱投票的前置承诺。算法放大 ×0.6、付费热度 ×0.4 折扣——AI 看到的可能是幻觉，不是需求。</p>
+    <div class="row">
+      <div><label>需求</label><select id="oe-demand"></select></div>
+      <div><label>证据层级</label><select id="oe-tier">
+        <option value="like">点赞 / 互动（×0.1）</option>
+        <option value="comment">评论 / 用户原声（×0.3）</option>
+        <option value="search">主动搜索（×0.5）</option>
+        <option value="preorder">预售 / 加购（×0.8）</option>
+        <option value="repurchase">复购 / 付费（×1.0）</option>
+        <option value="experiment">增量实验（×1.0）</option>
+      </select></div>
+      <div><label>数量</label><input id="oe-volume" value="100"></div>
+      <div><label>信源</label><select id="oe-source">
+        <option value="organic">自然产生（×1.0）</option>
+        <option value="algorithmic">算法推荐放大（×0.6）</option>
+        <option value="paid">广告 / 水军（×0.4）</option>
+      </select></div>
+      <div><label>方向</label><select id="oe-polarity"><option value="positive">正向</option><option value="negative">负向</option></select></div>
+      <div><label>描述</label><input id="oe-desc" placeholder="用户原声：普通雨衣罩不住电脑包"></div>
+      <div class="fixed"><button class="primary" id="oe-submit">录入</button></div>
+    </div>
+  </div>
+  <div class="card">
+    <h3>解法空间（含替代品，竞争格局才完整）</h3>
+    <div class="row">
+      <div><label>需求</label><select id="os-demand"></select></div>
+      <div><label>名称</label><input id="os-name" placeholder="防水电脑包"></div>
+      <div><label>类型</label><select id="os-kind"><option value="product">候选答案（product）</option><option value="substitute">替代品（substitute）</option></select></div>
+      <div><label>备注</label><input id="os-note" placeholder="一劳永逸但贵"></div>
+      <div class="fixed"><button class="primary" id="os-submit">录入</button></div>
+    </div>
+  </div>
+  <div class="card">
+    <h3>需求清单（状态机：观察到 → 已派生假设 → 实验中 → 已验证 / 已证伪）</h3>
+    <div id="o-list"></div>
   </div>
 </section>
 
@@ -464,6 +525,100 @@ $('m-submit').onclick = async () => {
   } catch (e) { alert(e.message); }
 };
 
+const STATUS_ZH = {OBSERVED:'观察到信号',HYPOTHESIZED:'已派生假设',TESTING:'实验进行中',VALIDATED:'已验证',FALSIFIED:'已证伪'};
+const STATUS_COLOR = {OBSERVED:'var(--muted)',HYPOTHESIZED:'var(--brand)',TESTING:'var(--warn)',VALIDATED:'var(--ok)',FALSIFIED:'var(--bad)'};
+const DIM_ZH = {functional:'功能',emotional:'情绪',identity:'身份',social:'社会关系'};
+const TIER_ZH = {like:'点赞',comment:'评论',search:'搜索',preorder:'预售',repurchase:'复购',experiment:'增量实验'};
+const SRC_ZH = {organic:'自然',algorithmic:'算法放大',paid:'付费热度'};
+
+async function loadDemands() {
+  const rows = await api('/api/demands');
+  const opts = rows.map(r => '<option value="' + r.demand.id + '">' + r.demand.id + ' - ' + esc(r.demand.title) + '</option>').join('');
+  $('oe-demand').innerHTML = opts || '<option value="">请先创建需求</option>';
+  $('os-demand').innerHTML = opts;
+  if (!rows.length) { $('o-list').innerHTML = '<div class="empty">暂无需求对象。先回答"消费者提出了什么问题"。</div>'; return; }
+  $('o-list').innerHTML = rows.map(r => {
+    const dm = r.demand;
+    const badge = '<span class="tag" style="background:' + STATUS_COLOR[dm.status] + '1a;color:' + STATUS_COLOR[dm.status] + '">' + (STATUS_ZH[dm.status] || dm.status) + '</span>';
+    const cred = (r.credibility * 100).toFixed(0) + '%';
+    const comp = (r.completeness * 100).toFixed(0) + '%';
+    let html = '<hr><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>' + esc(dm.title) + '</b>' + badge + '</div>';
+    html += '<div class="grid g4" style="margin-top:8px">' +
+      '<div class="metric"><div class="label">证据可信度</div><div class="value">' + cred + '</div></div>' +
+      '<div class="metric"><div class="label">定义完整性</div><div class="value">' + comp + '</div><div class="hint">' + (r.missing.length ? '缺：' + esc(r.missing.join('、')) : '五要素齐备') + '</div></div>' +
+      '<div class="metric"><div class="label">人群 × 情境</div><div class="hint" style="font-size:12px;margin-top:6px">' + esc(dm.crowd) + ' @ ' + esc(dm.situation) + '</div></div>' +
+      '<div class="metric"><div class="label">动机 × 取舍</div><div class="hint" style="font-size:12px;margin-top:6px">' + (dm.motivations || []).map(m => DIM_ZH[m] || m).join('/') + ' ｜ ' + esc(dm.tradeoff || '未声明') + '</div></div></div>';
+    if ((r.warnings || []).length) {
+      html += '<div class="verdict ITERATE" style="margin-top:10px"><b>幻觉与弱信号警告</b><ul>' + r.warnings.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul></div>';
+    }
+    html += '<table><thead><tr><th>层级</th><th>数量</th><th>信源</th><th>方向</th><th>说明</th></tr></thead><tbody>' +
+      (r.evidence || []).map(e => '<tr><td>' + (TIER_ZH[e.tier] || e.tier) + '</td><td>' + (e.volume || 0).toLocaleString() + '</td><td>' + (SRC_ZH[e.source_type] || e.source_type) + '</td><td>' + (e.polarity === 'negative' ? '负向' : '正向') + '</td><td>' + esc(e.description || '-') + '</td></tr>').join('') +
+      '</tbody></table>';
+    html += '<p><b>解法空间</b>：' + r.solutions.map(s => '<span class="tag">' + esc(s.name) + '（' + (s.kind === 'product' ? '候选答案' : '替代品') + '）</span>').join('') + '</p>';
+    if ((r.hypotheses || []).length) {
+      html += '<p><b>已派生假设</b>：' + r.hypotheses.map(h => '<span class="tag">#' + h.id + ' ' + esc(h.title) + '</span>').join('') + ' ｜ 实验进行中 ' + r.running_experiments + '</p>';
+    } else {
+      html += '<div style="margin-top:8px"><button class="ghost" onclick="draftHypothesis(' + dm.id + ', this)">从需求草稿创建假设</button></div>';
+    }
+    return html;
+  }).join('');
+}
+
+async function draftHypothesis(id, btn) {
+  try {
+    btn.disabled = true;
+    const d = await api('/api/demands/' + id + '/draft');
+    await api('/api/hypotheses', {method: 'POST', body: {
+      title: d.title, audience: d.audience, pain_point: d.pain_point,
+      selling_point: d.selling_point, expected_result: d.expected_result,
+      owner: '需求本体', tags: ['本体派生'], demand_id: id
+    }});
+    await loadDemands();
+    await loadHypotheses();
+    alert('已从需求草稿创建假设，可在 Tab 1 查看');
+  } catch (e) { alert(e.message); btn.disabled = false; }
+}
+
+$('o-submit').onclick = async () => {
+  try {
+    const motivations = ['functional','emotional','identity','social']
+      .filter(k => $('o-m-' + k).checked);
+    await api('/api/demands', {method: 'POST', body: {
+      title: $('o-title').value, crowd: $('o-crowd').value, situation: $('o-situation').value,
+      motivations, tradeoff: $('o-tradeoff').value
+    }});
+    ['o-title','o-crowd','o-situation','o-tradeoff'].forEach(x => $(x).value = '');
+    ['o-m-functional','o-m-emotional','o-m-identity','o-m-social'].forEach(x => $(x).checked = false);
+    await loadDemands();
+  } catch (e) { alert(e.message); }
+};
+
+$('oe-submit').onclick = async () => {
+  try {
+    const id = parseInt($('oe-demand').value);
+    if (!id) throw new Error('请先创建需求');
+    await api('/api/demands/' + id + '/evidence', {method: 'POST', body: {
+      tier: $('oe-tier').value, volume: parseInt($('oe-volume').value) || 0,
+      source_type: $('oe-source').value, polarity: $('oe-polarity').value,
+      description: $('oe-desc').value
+    }});
+    $('oe-desc').value = '';
+    await loadDemands();
+  } catch (e) { alert(e.message); }
+};
+
+$('os-submit').onclick = async () => {
+  try {
+    const id = parseInt($('os-demand').value);
+    if (!id) throw new Error('请先创建需求');
+    await api('/api/demands/' + id + '/solutions', {method: 'POST', body: {
+      name: $('os-name').value, kind: $('os-kind').value, note: $('os-note').value
+    }});
+    $('os-name').value = ''; $('os-note').value = '';
+    await loadDemands();
+  } catch (e) { alert(e.message); }
+};
+
 (async function init() {
   try {
     await loadHypotheses();
@@ -471,6 +626,7 @@ $('m-submit').onclick = async () => {
     await loadDecisionBoard();
     await loadArchive('');
     await loadLayaStatus();
+    await loadDemands();
   } catch (e) {
     document.body.insertAdjacentHTML('afterbegin', '<div class="notice">初始化失败：' + esc(e.message) + '</div>');
   }

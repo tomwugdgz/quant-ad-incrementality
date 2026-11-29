@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 
 class HypothesisCreate(BaseModel):
-    """第一步：提出假设。"""
+    """第一步：提出假设。可关联需求本体，让假设从"需求问题"派生。"""
 
     title: str
     audience: str                 # 目标人群
@@ -16,6 +16,36 @@ class HypothesisCreate(BaseModel):
     expected_result: str          # 预期结果
     owner: str = "未指定"
     tags: List[str] = Field(default_factory=list)
+    demand_id: Optional[int] = None   # 关联的需求对象（可选）
+
+
+# ---------- 需求本体 ----------
+class DemandCreate(BaseModel):
+    """需求 = 特定人群 × 特定情境 × 动机（功能/情绪/身份/社会关系）+ 取舍。"""
+
+    title: str
+    crowd: str = Field(..., description="特定人群，不是'所有人'")
+    situation: str = Field(..., description="需求在什么情境下出现")
+    motivations: List[Literal["functional", "emotional", "identity", "social"]] = (
+        Field(default_factory=list)
+    )
+    tradeoff: str = ""            # 消费者愿意为此做出的取舍
+
+
+class DemandEvidenceCreate(BaseModel):
+    tier: Literal["like", "comment", "search", "preorder", "repurchase", "experiment"]
+    description: str = ""
+    volume: int = Field(0, ge=0)
+    source_type: Literal["organic", "algorithmic", "paid"] = "organic"
+    polarity: Literal["positive", "negative"] = "positive"
+
+
+class DemandSolutionCreate(BaseModel):
+    """解法空间：product=企业要卖的答案，substitute=消费者的其他选择。"""
+
+    name: str
+    kind: Literal["product", "substitute"] = "product"
+    note: str = ""
 
 
 class Hypothesis(HypothesisCreate):
@@ -87,6 +117,7 @@ class AnalysisResponse(BaseModel):
     statistics: dict
     decision: dict
     ai_interpretation: dict
+    demand_writeback: Optional[dict] = None   # 需求本体回写快照（无关联需求时为 null）
 
 
 class FastJudgeRequest(BaseModel):

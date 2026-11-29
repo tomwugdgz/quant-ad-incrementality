@@ -76,14 +76,46 @@ def init_db() -> None:
                 period TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS demands (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                crowd TEXT NOT NULL,
+                situation TEXT NOT NULL,
+                motivations TEXT DEFAULT '[]',
+                tradeoff TEXT DEFAULT '',
+                status TEXT DEFAULT 'OBSERVED',
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS demand_evidence (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                demand_id INTEGER NOT NULL,
+                tier TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                volume INTEGER DEFAULT 0,
+                source_type TEXT DEFAULT 'organic',
+                polarity TEXT DEFAULT 'positive',
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS demand_solutions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                demand_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                kind TEXT DEFAULT 'product',
+                note TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
             """
         )
+        # 老库迁移：hypotheses 增加 demand_id 列（幂等）
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(hypotheses)").fetchall()]
+        if "demand_id" not in cols:
+            conn.execute("ALTER TABLE hypotheses ADD COLUMN demand_id INTEGER")
         conn.commit()
 
 
 def _row_to_dict(row: sqlite3.Row) -> Dict:
     d = dict(row)
-    for key in ("tags", "reusable_tags"):
+    for key in ("tags", "reusable_tags", "motivations"):
         if key in d:
             try:
                 d[key] = json.loads(d[key] or "[]")
@@ -96,16 +128,21 @@ def _row_to_dict(row: sqlite3.Row) -> Dict:
 
 # ---------- 假设 ----------
 def create_hypothesis(data: Dict) -> int:
+    cols = ["title", "audience", "pain_point", "selling_point", "expected_result",
+            "owner", "tags", "created_at"]
+    vals = [
+        data["title"], data["audience"], data["pain_point"],
+        data["selling_point"], data["expected_result"], data.get("owner", ""),
+        json.dumps(data.get("tags", []), ensure_ascii=False), _now(),
+    ]
+    demand_id = data.get("demand_id")
+    if demand_id:
+        cols.append("demand_id")
+        vals.append(int(demand_id))
     with _conn() as conn:
         cur = conn.execute(
-            """INSERT INTO hypotheses
-               (title, audience, pain_point, selling_point, expected_result, owner, tags, created_at)
-               VALUES (?,?,?,?,?,?,?,?)""",
-            (
-                data["title"], data["audience"], data["pain_point"],
-                data["selling_point"], data["expected_result"], data.get("owner", ""),
-                json.dumps(data.get("tags", []), ensure_ascii=False), _now(),
-            ),
+            f"INSERT INTO hypotheses ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+            tuple(vals),
         )
         conn.commit()
         return int(cur.lastrowid)
@@ -226,3 +263,193 @@ def list_archive(q: str = "") -> List[Dict]:
 def count_hypotheses() -> int:
     with _conn() as conn:
         return int(conn.execute("SELECT COUNT(*) FROM hypotheses").fetchone()[0])
+
+
+# ---------- 需求本体：需求 → 证据 / 解法 / 假设 / 实验回写 ----------
+def create_demand(data: Dict) -> int:
+    with _conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO demands (title, crowd, situation, motivations, tradeoff, status, created_at)
+               VALUES (?,?,?,?,?,?,?)""",
+            (
+                data["title"], data["crowd"], data["situation"],
+                json.dumps(data.get("motivations", []), ensure_ascii=False),
+                data.get("tradeoff", ""), "OBSERVED", _now(),
+            ),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def add_demand_evidence(demand_id: int, data: Dict) -> int:
+    with _conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO demand_evidence
+               (demand_id, tier, description, volume, source_type, polarity, created_at)
+               VALUES (?,?,?,?,?,?,?)""",
+            (
+                demand_id, data["tier"], data.get("description", ""),
+                int(data.get("volume", 0)), data.get("source_type", "organic"),
+                data.get("polarity", "positive"), _now(),
+            ),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def add_demand_solution(demand_id: int, data: Dict) -> int:
+    with _conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO demand_solutions (demand_id, name, kind, note, created_at)
+               VALUES (?,?,?,?,?)""",
+            (demand_id, data["name"], data.get("kind", "product"),
+             data.get("note", ""), _now()),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def get_demand(demand_id: int) -> Optional[Dict]:
+    with _conn() as conn:
+        row = conn.execute("SELECT * FROM demands WHERE id=?", (demand_id,)).fetchone()
+    return _row_to_dict(row) if row else None
+
+
+def _demand_context(conn: sqlite3.Connection, demand_id: int) -> Dict:
+    """取需求的证据、解法、关联假设与实验上下文。"""
+    evidence = [
+        _row_to_dict(r) for r in conn.execute(
+            "SELECT * FROM demand_evidence WHERE demand_id=? ORDER BY id",
+            (demand_id,),
+        ).fetchall()
+    ]
+    solutions = [
+        _row_to_dict(r) for r in conn.execute(
+            "SELECT * FROM demand_solutions WHERE demand_id=? ORDER BY id",
+            (demand_id,),
+        ).fetchall()
+    ]
+    hypotheses = [
+        _row_to_dict(r) for r in conn.execute(
+            "SELECT * FROM hypotheses WHERE demand_id=? ORDER BY id", (demand_id,)
+        ).fetchall()
+    ]
+    running = 0
+    if hypotheses:
+        ids = tuple(h["id"] for h in hypotheses)
+        placeholders = ",".join("?" * len(ids))
+        running = int(conn.execute(
+            f"SELECT COUNT(*) FROM experiments WHERE hypothesis_id IN ({placeholders}) "
+            f"AND status='RUNNING'", ids,
+        ).fetchone()[0])
+    return {"evidence": evidence, "solutions": solutions,
+            "hypotheses": hypotheses, "running_experiments": running}
+
+
+def refresh_demand_status(demand_id: int) -> Dict:
+    """重算需求的可信度、完整性与状态，写回 demands.status。"""
+    import demand_ontology as ont
+
+    with _conn() as conn:
+        row = conn.execute("SELECT * FROM demands WHERE id=?", (demand_id,)).fetchone()
+        if not row:
+            raise ValueError("需求不存在")
+        demand = _row_to_dict(row)
+        ctx = _demand_context(conn, demand_id)
+    cred = ont.score_demand(ctx["evidence"])
+    comp = ont.demand_completeness(demand, ctx["solutions"])
+    status = ont.derive_status(
+        ctx["evidence"], len(ctx["hypotheses"]), ctx["running_experiments"],
+    )
+    with _conn() as conn:
+        conn.execute("UPDATE demands SET status=? WHERE id=?", (status, demand_id))
+        conn.commit()
+    return {
+        "demand": demand,
+        "credibility": cred["credibility"],
+        "warnings": cred["warnings"],
+        "completeness": comp["score"],
+        "missing": comp["missing"],
+        "status": status,
+        "hypotheses": ctx["hypotheses"],
+        "running_experiments": ctx["running_experiments"],
+        "solutions": ctx["solutions"],
+        "evidence": ctx["evidence"],
+    }
+
+
+def list_demands() -> List[Dict]:
+    out = []
+    with _conn() as conn:
+        rows = conn.execute("SELECT id FROM demands ORDER BY id DESC").fetchall()
+        ids = [r["id"] for r in rows]
+    for did in ids:
+        out.append(refresh_demand_status(did))
+    return out
+
+
+def get_demand_graph(demand_id: int) -> Optional[Dict]:
+    """本体图：需求 → 解法/替代品 → 假设 → 实验 → 结果。"""
+    with _conn() as conn:
+        row = conn.execute("SELECT * FROM demands WHERE id=?", (demand_id,)).fetchone()
+        if not row:
+            return None
+        demand = _row_to_dict(row)
+        ctx = _demand_context(conn, demand_id)
+        exps: List[Dict] = []
+        results: List[Dict] = []
+        if ctx["hypotheses"]:
+            ids = tuple(h["id"] for h in ctx["hypotheses"])
+            ph = ",".join("?" * len(ids))
+            exps = [_row_to_dict(r) for r in conn.execute(
+                f"SELECT * FROM experiments WHERE hypothesis_id IN ({ph}) ORDER BY id",
+                ids,
+            ).fetchall()]
+            exp_ids = tuple(e["id"] for e in exps)
+            if exp_ids:
+                ph2 = ",".join("?" * len(exp_ids))
+                results = [_row_to_dict(r) for r in conn.execute(
+                    f"SELECT * FROM experiment_results WHERE experiment_id IN ({ph2}) "
+                    f"ORDER BY id", exp_ids,
+                ).fetchall()]
+    return {
+        "demand": demand,
+        "evidence": ctx["evidence"],
+        "solutions": ctx["solutions"],
+        "hypotheses": ctx["hypotheses"],
+        "experiments": exps,
+        "results": results,
+    }
+
+
+def write_back_verdict(hypothesis_id: int, verdict: str, absolute_lift: float) -> Optional[int]:
+    """实验结论回写需求本体：SCALE/ITERATE=正向证据，STOP=负向证据。"""
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT demand_id FROM hypotheses WHERE id=?", (hypothesis_id,)
+        ).fetchone()
+        demand_id = row["demand_id"] if row else None
+    if not demand_id:
+        return None
+    polarity = "positive" if verdict in ("SCALE", "ITERATE") else "negative"
+    add_demand_evidence(demand_id, {
+        "tier": "experiment",
+        "description": f"假设#{hypothesis_id} 实验 verdict={verdict} 增量={absolute_lift:+.4f}",
+        "volume": 1,
+        "source_type": "organic",
+        "polarity": polarity,
+    })
+    refresh_demand_status(demand_id)
+    return demand_id
+
+
+def count_demands() -> int:
+    with _conn() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM demands").fetchone()[0])
+
+
+def link_hypothesis_demand(hypothesis_id: int, demand_id: int) -> None:
+    with _conn() as conn:
+        conn.execute("UPDATE hypotheses SET demand_id=? WHERE id=?",
+                     (demand_id, hypothesis_id))
+        conn.commit()

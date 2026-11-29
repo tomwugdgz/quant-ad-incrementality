@@ -15,11 +15,15 @@ import database as db
 from ai_analyzer import analyze
 from config import BASE_DIR
 from decision_engine import decide
+import demand_ontology
 from fast_decision import quick_decide, simulate
 from laya_client import get_client
 from models import (
     AnalysisResponse,
     ArchiveCreate,
+    DemandCreate,
+    DemandEvidenceCreate,
+    DemandSolutionCreate,
     ExperimentCreate,
     ExperimentResultRequest,
     FastJudgeRequest,
@@ -70,10 +74,62 @@ def api_sample_size(req: SampleSizeRequest):
     return result.to_dict()
 
 
+# ---------- 需求本体 ----------
+@app.post("/api/demands")
+def api_create_demand(req: DemandCreate):
+    try:
+        did = db.create_demand(req.model_dump())
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return db.refresh_demand_status(did)
+
+
+@app.get("/api/demands")
+def api_list_demands():
+    return db.list_demands()
+
+
+@app.post("/api/demands/{demand_id}/evidence")
+def api_add_evidence(demand_id: int, req: DemandEvidenceCreate):
+    if not db.get_demand(demand_id):
+        raise HTTPException(status_code=404, detail="需求不存在")
+    db.add_demand_evidence(demand_id, req.model_dump())
+    return db.refresh_demand_status(demand_id)
+
+
+@app.post("/api/demands/{demand_id}/solutions")
+def api_add_solution(demand_id: int, req: DemandSolutionCreate):
+    if not db.get_demand(demand_id):
+        raise HTTPException(status_code=404, detail="需求不存在")
+    db.add_demand_solution(demand_id, req.model_dump())
+    return db.refresh_demand_status(demand_id)
+
+
+@app.get("/api/demands/{demand_id}/graph")
+def api_demand_graph(demand_id: int):
+    graph = db.get_demand_graph(demand_id)
+    if not graph:
+        raise HTTPException(status_code=404, detail="需求不存在")
+    return graph
+
+
+@app.get("/api/demands/{demand_id}/draft")
+def api_demand_draft(demand_id: int):
+    """需求 → 假设草稿：回答"生产什么之前先知道为什么"。"""
+    graph = db.get_demand_graph(demand_id)
+    if not graph:
+        raise HTTPException(status_code=404, detail="需求不存在")
+    return demand_ontology.draft_hypothesis(graph["demand"], graph["solutions"])
+
+
 # ---------- 假设 ----------
 @app.post("/api/hypotheses", response_model=HypothesisCreate)
 def api_create_hypothesis(req: HypothesisCreate):
+    if req.demand_id is not None and not db.get_demand(req.demand_id):
+        raise HTTPException(status_code=404, detail="关联的需求不存在")
     hid = db.create_hypothesis(req.model_dump())
+    if req.demand_id is not None:
+        db.refresh_demand_status(req.demand_id)
     return {**req.model_dump(), "id": hid, "created_at": ""}
 
 
@@ -124,10 +180,18 @@ def api_analyze(experiment_id: int, req: ExperimentResultRequest):
         control_owner=exp["control_owner"],
         alpha=req.alpha,
     )
+    # 需求本体回写：实验结论成为需求证据（正向/负向），并重算需求状态
+    demand_writeback = None
     hyp = next(
         (h for h in db.list_hypotheses() if h["id"] == exp["hypothesis_id"]),
         None,
     )
+    if hyp and hyp.get("demand_id"):
+        did = db.write_back_verdict(
+            exp["hypothesis_id"], dec.verdict, st_dict["absolute_lift"],
+        )
+        demand_writeback = db.refresh_demand_status(did) if did else None
+
     ai = analyze({"statistics": st_dict, "decision": dec.to_dict(), "hypothesis": hyp})
 
     payload = {**st_dict, "decision": dec.to_dict(), "ai_interpretation": ai}
@@ -139,6 +203,11 @@ def api_analyze(experiment_id: int, req: ExperimentResultRequest):
         "statistics": st_dict,
         "decision": dec.to_dict(),
         "ai_interpretation": ai,
+        "demand_writeback": (
+            {k: demand_writeback[k] for k in ("demand", "credibility", "status",
+                                              "completeness", "warnings")}
+            if demand_writeback else None
+        ),
     }
 
 
@@ -324,6 +393,54 @@ def seed_demo_data() -> None:
 def on_startup():
     db.init_db()
     seed_demo_data()
+    seed_demand_ontology()
+
+
+def seed_demand_ontology() -> None:
+    """需求本体示例：雨衣案例（需求本体论的经典开局）。
+
+    问题不是"加长版电脑包雨衣有没有机会"，而是"下雨的工作日骑电瓶车
+    准时到办公室，电脑不被淋坏、衣服不狼狈"。加长雨衣、防雨罩、防水
+    电脑包、打车、办公室备用电脑都是这个问题的候选答案。
+    仅在需求表为空时写入；若假设表已有数据，把现有假设挂到该需求下，
+    让老库也能形成完整本体链。
+    """
+    if db.count_demands() > 0:
+        return
+
+    d1 = db.create_demand({
+        "title": "雨天电瓶车通勤：准时到办公室且电脑不淋坏、衣服不狼狈",
+        "crowd": "骑电瓶车通勤、随身携带电脑的上班族",
+        "situation": "下雨的工作日早高峰，通勤距离 3-10 公里",
+        "motivations": ["functional", "emotional"],
+        "tradeoff": "愿意为防雨与体面支付溢价，但不愿接受携带不便",
+    })
+    for name, kind, note in [
+        ("加长版电脑包雨衣", "product", "自家候选答案"),
+        ("背包防雨罩", "product", "更轻的替代解法"),
+        ("防水电脑包", "substitute", "一劳永逸但贵"),
+        ("打车软件", "substitute", "绕开骑电瓶车场景"),
+        ("办公室备用电脑", "substitute", "消灭'电脑不能淋湿'这个约束"),
+    ]:
+        db.add_demand_solution(d1, {"name": name, "kind": kind, "note": note})
+    # 证据分级：同一需求，不同信号证明力完全不同
+    for tier, desc, vol, src in [
+        ("like", "雨天通勤短视频点赞", 10000, "algorithmic"),
+        ("comment", "用户原声：普通雨衣罩不住电脑包", 2000, "organic"),
+        ("search", "搜索'雨衣 电脑包'", 1000, "organic"),
+        ("preorder", "预售页加购未支付", 100, "organic"),
+    ]:
+        db.add_demand_evidence(d1, {
+            "tier": tier, "description": desc, "volume": vol, "source_type": src,
+        })
+
+    # 需求 → 假设：从本体草稿派生，而非硬挂无关假设
+    graph = db.get_demand_graph(d1)
+    draft = demand_ontology.draft_hypothesis(graph["demand"], graph["solutions"])
+    draft.update({"owner": "需求本体", "demand_id": d1,
+                  "tags": ["雨天通勤", "本体派生"]})
+    db.create_hypothesis(draft)
+    db.refresh_demand_status(d1)
 
 
 if __name__ == "__main__":
