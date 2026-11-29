@@ -86,34 +86,41 @@ Laya 不是生成式 LLM，而是**非自回归 System 1 决策引擎**：一次
 
 ```mermaid
 flowchart TB
-    subgraph L1["输入层"]
+    subgraph L1["① 输入层"]
+        direction TB
         H["假设管理<br/>人群 / 痛点 / 卖点 / 预期"]
     end
-    subgraph L2["设计层"]
-        S["样本量计算<br/>calculate_sample_size()"]
+    subgraph L2["② 设计层"]
+        direction TB
+        S["样本量计算<br/>calculate_sample_size"]
     end
-    subgraph L3["测量层"]
+    subgraph L3["③ 测量层"]
+        direction TB
         T["统计引擎<br/>z 检验 · 置信区间 · 功效 · MDE"]
     end
-    subgraph L4["决策层（硬门禁）"]
-        D["决策引擎 decide()<br/>SCALE / ITERATE / STOP / KEEP_RUNNING / 两种阻断"]
+    subgraph L4["④ 决策层（硬门禁）"]
+        direction TB
+        D["决策引擎 decide<br/>SCALE / ITERATE / STOP / KEEP_RUNNING / 两种阻断"]
     end
-    subgraph L5["快思维层"]
-        L["Laya System 1<br/>choice · score · noul"]
-        M["Monte Carlo<br/>数据模拟 seed=42"]
+    subgraph L5["⑤ 快思维层（旁路信号）"]
+        direction LR
+        MC["Monte Carlo 数据模拟<br/>seed=42"] --> LY["Laya System 1<br/>choice · score · noul"]
     end
-    subgraph L6["解读层"]
+    subgraph L6["⑥ 解读层"]
+        direction TB
         A["AI 解读<br/>规则引擎 / 可选 LLM"]
     end
-    subgraph L7["沉淀层"]
+    subgraph L7["⑦ 沉淀层"]
+        direction TB
         F["失败档案<br/>可搜索复用"]
     end
-    H --> S --> T --> D
-    D --> A
-    D --> F
-    M --> L
-    D -.概率信号.-> L
-    L -.冲突则 overridden.-> D
+    L1 --> L2
+    L2 --> L3
+    L3 --> L4
+    L4 --> L6
+    L4 --> L7
+    L4 -. 概率信号 .-> LY
+    LY -. 冲突则 overridden .-> L4
 ```
 
 ### 一次分析的调用链
