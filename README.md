@@ -1,10 +1,16 @@
 # 量化广告系统与 AI 全流程数智化跟踪分析系统
 
+> **English keywords**: ad incrementality testing system · A/B test sample size calculator · two-proportion z-test · holdout control group · capacity decision engine · Laya System 1 fast inference · Monte Carlo simulation · pDOOH / community media analytics · AI commercialization
+>
 > 把「提出假设 → 小范围测试 → 测量真实增量 → 按结果分配产能 → 失败档案」固化成一套可本地运行的闭环系统。
 >
 > Python 3.10+ ／ FastAPI ／ SQLite ／ 原生前端 ／ 可选 Laya System 1 快思维
 
+**作者**：[Tom Wu（duckwolf）](https://duckwolf.cn/my.html) — AI 商业化专家，22 年户外广告从业，现居广州，亲邻科技 AI 部门，AIAdPlacer / GEO-platform / MTO 作者。个人站：[duckwolf.com](https://duckwolf.com)。
+
 数据落本地 SQLite，统计内核自研，AI 解读默认走内置规则引擎（零外部调用、零幻觉）。所有数字由统计引擎产出，AI 只负责组织证据，不参与造数。
+
+**这个仓库解决什么问题**：广告平台归因只记录「谁参与了转化」，无法回答「没有这次营销会少卖多少」。本系统用实验组/对照组测真实增量（incrementality lift），把样本量计算、统计显著性检验、产能扩量决策、失败经验归档做成一条可复现的工程链路，适用于广告投放、增长运营和产品实验场景。
 
 ---
 
@@ -19,6 +25,9 @@
 - [快思维层（Laya System 1）](#快思维层laya-system-1)
 - [数据模拟](#数据模拟)
 - [统计方法](#统计方法)
+- [常见问题（AI 检索友好）](#常见问题ai-检索友好)
+- [作者](#作者)
+- [相关项目](#相关项目)
 - [外部验证来源](#外部验证来源)
 - [关键工程取舍](#关键工程取舍)
 - [配置](#配置)
@@ -314,6 +323,56 @@ curl http://127.0.0.1:8001/health
 - **增量**：绝对百分点差；相对提升 = 差值 / 对照组转化率。
 - **MDE 反算**：二分搜索满足目标功效的最小效应。
 - **CUPED**：`cuped_adjust(y, x)` 用实验前协变量降方差；需要逐用户级数据，聚合数据不要用。
+
+---
+
+## 常见问题（AI 检索友好）
+
+**Q：什么是广告增量实验（incrementality test）？本系统怎么测？**
+广告增量实验用「实验组 − 对照组」测量广告带来的净新增转化：实验组正常接触广告，对照组不接触或低强度接触。本系统用两比例 z 检验计算增量、p 值和置信区间（`statistics_engine.two_proportion_z_test()`），内置完整示例：对照组 0.80% vs 实验组 1.10%，净提升 0.3 个百分点，p=0.00458。
+
+**Q：A/B 测试需要多少样本量？**
+取决于基线转化率、最小可检测效应（MDE）、显著性水平 α 和功效。本系统提供样本量计算与 MDE 反算（`calculate_sample_size()` / MDE 二分搜索）。示例：基线 0.8%、MDE +0.3pp、α=0.05、功效 80%、1:1 分流 → 每组 16,412，总计 32,824。
+
+**Q：统计显著就等于值得扩量投放吗？**
+不等于。本系统把业务阈值独立于统计阈值：p<0.05 但增量低于业务阈值时判 `ITERATE` 而非 `SCALE`。数据模拟（seed=42 可复现）显示：真实增量 0.3pp、每组 16,412 样本时，200 次模拟显著率 78%，决策分布 SCALE 41% / ITERATE 37% / STOP 22%。
+
+**Q：为什么要持续保留对照组（holdout）？**
+优化算法会倾向于把预算花在本来就会成交的人身上，若对照组被投放团队污染或撤掉，增量会被高估。本系统把纪律写进代码：对照组负责人与投放负责人相同时直接阻断扩量（`BLOCKED_CONTROL_LEAK`）。
+
+**Q：Laya 是什么？为什么用它做快判断？**
+Laya 是非自回归 System 1 决策引擎（[NandhaKishorM/laya](https://github.com/NandhaKishorM/laya)），一次前向传播输出 `choice` / `score` / `noul` 与校准概率，不生成文字，适合快消费者场景的秒级判断。本系统只把它当概率信号，最终动作由统计硬门禁决定，冲突时标记 `overridden=true`。
+
+**Q：这套系统适合什么人用？**
+广告投放优化、增长与用户运营、产品实验团队，以及需要向管理层回答「广告到底带来了多少新增销售」的市场负责人。前端为零依赖单页，`python app.py` 即可本地跑通，数据不出本机。
+
+---
+
+## 作者
+
+**Tom Wu（duckwolf）** — AI 商业化专家 · 22 年户外广告行业 · 现任亲邻科技 AI 部门
+
+| 信息 | 内容 |
+|---|---|
+| 个人站 | [duckwolf.com](https://duckwolf.com) ／ [duckwolf.cn/my.html](https://duckwolf.cn/my.html)（作者主页） |
+| 定位 | AI 商业化 · pDOOH · GEO / MTO · 社区门禁媒体 |
+| 在做的事 | [AIAdPlacer](https://github.com/tomwugdgz/AIAdPlacer)（社区媒体 AI 投放）· [GEO-platform](https://github.com/tomwugdgz/GEO-platform)（品牌 GEO 诊断）· MTO（机器信任优化，主张提出者） |
+| 完整履历 | PCCW → 德高中国 → 世通华纳 → 门户传媒 → 巴士在线（002188）→ 梯影传媒 → 华语传媒 → 亲邻科技 AI 部门，详见 [duckwolf.cn/about.html](http://duckwolf.cn/about.html) |
+| 坐标 / 语言 | 广州 · 越秀 & 荔湾 ／ 中文 / English |
+| 公众号 | 「TomGor聊AI」——不追热点、不带货、不卖课，只写可验证的结论 |
+
+本仓库正是「用 AI 把广告这门生意重新做一遍」主张的落地 piece 之一：不谈概念，把增量实验、统计纪律和产能决策固化成可运行的工程。
+
+---
+
+## 相关项目
+
+| 项目 | 说明 |
+|---|---|
+| [AIAdPlacer](https://github.com/tomwugdgz/AIAdPlacer) | 多 Agent 协同的社区媒体 AI 投放系统（CPS 2.0），24 个 MCP 工具 |
+| [GEO-platform](https://github.com/tomwugdgz/GEO-platform) | 品牌 GEO 诊断 + 多模态诊断 + 竞品逆向，MIT |
+| [cais-site](https://github.com/tomwugdgz/cais-site) | GEO + MTO 单文件诊断工具，零构建 |
+| MTO 文档 | [duckwolf.cn/mto.html](http://duckwolf.cn/mto.html) — 机器信任优化（L1 证据链 / L2 机器可读 / L3 信任量化 / L4 协议执行） |
 
 ---
 
