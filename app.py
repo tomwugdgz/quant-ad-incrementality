@@ -16,6 +16,7 @@ from ai_analyzer import analyze
 from config import BASE_DIR
 from decision_engine import decide
 import demand_ontology
+import dual_mining
 from fast_decision import quick_decide, simulate
 from laya_client import get_client
 from models import (
@@ -28,8 +29,10 @@ from models import (
     ExperimentResultRequest,
     FastJudgeRequest,
     HypothesisCreate,
+    ProductCreate,
     SampleSizeRequest,
     SimulationRequest,
+    SurveyBatchCreate,
 )
 from statistics_engine import calculate_sample_size, two_proportion_z_test
 
@@ -111,6 +114,51 @@ def api_demand_graph(demand_id: int):
     if not graph:
         raise HTTPException(status_code=404, detail="需求不存在")
     return graph
+
+
+# ---------- 双端挖掘：客户调研（需求端） + 相关产品（产品端） ----------
+@app.post("/api/surveys")
+def api_save_surveys(req: SurveyBatchCreate):
+    if req.demand_id is not None and not db.get_demand(req.demand_id):
+        raise HTTPException(status_code=404, detail="需求不存在")
+    n = db.save_survey_batch(
+        req.demand_id, req.batch_tag, [r.model_dump() for r in req.responses],
+    )
+    summary = dual_mining.aggregate_survey([r.model_dump() for r in req.responses])
+    return {"saved": n, "summary": summary}
+
+
+@app.get("/api/surveys")
+def api_list_surveys(demand_id: Optional[int] = None):
+    responses = db.list_survey_responses(demand_id)
+    return {"responses": responses, "summary": dual_mining.aggregate_survey(responses)}
+
+
+@app.post("/api/products")
+def api_create_product(req: ProductCreate):
+    if req.demand_id is not None and not db.get_demand(req.demand_id):
+        raise HTTPException(status_code=404, detail="需求不存在")
+    pid = db.create_related_product(req.model_dump())
+    return {**req.model_dump(), "id": pid}
+
+
+@app.get("/api/products")
+def api_list_products(demand_id: Optional[int] = None):
+    return db.list_related_products(demand_id)
+
+
+@app.get("/api/opportunities")
+def api_opportunities():
+    """机会看板：对每个需求交叉双端，机会分 = 需求强度 × 供给空白。"""
+    out = []
+    for snap in db.list_demands():
+        did = snap["demand"]["id"]
+        products = db.list_related_products(did)
+        responses = db.list_survey_responses(did)
+        survey_summary = dual_mining.aggregate_survey(responses)
+        out.append(dual_mining.mine_opportunity(snap, products, survey_summary))
+    out.sort(key=lambda x: -x["opportunity_score"])
+    return out
 
 
 @app.get("/api/demands/{demand_id}/draft")
@@ -440,6 +488,37 @@ def seed_demand_ontology() -> None:
     draft.update({"owner": "需求本体", "demand_id": d1,
                   "tags": ["雨天通勤", "本体派生"]})
     db.create_hypothesis(draft)
+
+    # 双端挖掘示例：需求端 = 客户调研批次；产品端 = 相关产品盘点
+    db.save_survey_batch(d1, "雨天通勤调研-Q3", [
+        {"crowd": "电瓶车上班族", "situation": "雨天早高峰", "pain_quote": "普通雨衣罩不住电脑包",
+         "motivation": "functional", "wtp": 99},
+        {"crowd": "电瓶车上班族", "situation": "雨天早高峰", "pain_quote": "到公司衣服湿透很狼狈",
+         "motivation": "emotional", "wtp": 79},
+        {"crowd": "电瓶车上班族", "situation": "小雨通勤", "pain_quote": "雨衣穿上像快递员，不想穿",
+         "motivation": "identity", "wtp": 129},
+        {"crowd": "电动车接送孩子的家长", "situation": "雨天放学", "pain_quote": "孩子淋湿会感冒",
+         "motivation": "social", "wtp": 89},
+        {"crowd": "电瓶车上班族", "situation": "暴雨天", "pain_quote": "雨裤没有，下半身全湿",
+         "motivation": "functional", "wtp": 149},
+        {"crowd": "电瓶车上班族", "situation": "雨天早高峰", "pain_quote": "",
+         "motivation": None, "wtp": None},
+    ])
+    for prod in [
+        {"demand_id": d1, "name": "某品牌加长雨衣", "relation": "direct",
+         "target_crowd": "电瓶车通勤者", "scenario": "雨天通勤", "price": 89,
+         "selling_point": "加长罩住电脑包", "weakness": "像快递制服，携带不便",
+         "covered_motivations": ["functional"]},
+        {"demand_id": d1, "name": "某品牌分体雨裤套装", "relation": "direct",
+         "target_crowd": "摩托车/电瓶车骑手", "scenario": "暴雨通勤", "price": 159,
+         "selling_point": "全身防雨", "weakness": "穿脱麻烦，通勤价值低",
+         "covered_motivations": ["functional"]},
+        {"demand_id": d1, "name": "某品牌防水电脑包", "relation": "substitute",
+         "target_crowd": "通勤白领", "scenario": "全天候", "price": 299,
+         "selling_point": "电脑安全", "weakness": "不解决衣服狼狈",
+         "covered_motivations": ["functional", "emotional"]},
+    ]:
+        db.create_related_product(prod)
     db.refresh_demand_status(d1)
 
 

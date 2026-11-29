@@ -48,6 +48,41 @@ class DemandSolutionCreate(BaseModel):
     note: str = ""
 
 
+# ---------- 双端挖掘 ----------
+class SurveyResponseItem(BaseModel):
+    """一条客户调研记录：谁、在什么情境、什么痛点原声、什么动机、愿付多少。"""
+
+    crowd: str = ""
+    situation: str = ""
+    pain_quote: str = ""
+    motivation: Optional[Literal["functional", "emotional", "identity", "social"]] = None
+    wtp: Optional[float] = Field(None, ge=0, description="可接受价格（元）")
+
+
+class SurveyBatchCreate(BaseModel):
+    """客户调研批量导入（用户需求端）。"""
+
+    demand_id: Optional[int] = None
+    batch_tag: str = ""
+    responses: List[SurveyResponseItem] = Field(..., min_length=1)
+
+
+class ProductCreate(BaseModel):
+    """相关产品盘点（产品端）：竞品与自家候选，声明卖点覆盖的动机维度。"""
+
+    demand_id: Optional[int] = None
+    name: str
+    relation: Literal["direct", "indirect", "substitute"] = "direct"
+    target_crowd: str = ""
+    scenario: str = ""
+    price: Optional[float] = Field(None, ge=0)
+    selling_point: str = ""
+    weakness: str = ""
+    covered_motivations: List[Literal["functional", "emotional", "identity", "social"]] = (
+        Field(default_factory=list)
+    )
+
+
 class Hypothesis(HypothesisCreate):
     id: int
     created_at: str

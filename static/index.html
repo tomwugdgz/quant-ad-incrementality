@@ -84,6 +84,7 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
   <button data-tab="archive">5 失败档案</button>
   <button data-tab="fast">6 快思维 Laya 模拟</button>
   <button data-tab="ontology">7 需求本体</button>
+  <button data-tab="mining">8 双端挖掘</button>
 </nav>
 <main>
 
@@ -277,6 +278,53 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
   <div class="card">
     <h3>需求清单（状态机：观察到 → 已派生假设 → 实验中 → 已验证 / 已证伪）</h3>
     <div id="o-list"></div>
+  </div>
+</section>
+
+<section id="mining">
+  <div class="card">
+    <h2>双端挖掘：用户需求端 × 产品端</h2>
+    <p class="sub">用户需求端吃客户调研数据（痛点提及率 / 动机分布 / 支付意愿），产品端吃相关产品盘点（卖点覆盖 / 价格带 / 短板）。交叉产出机会分 = 需求强度 × 供给空白，直接回答「该生产什么、怎么运营」。</p>
+  </div>
+  <div class="card">
+    <h3>客户调研数据导入（用户需求端）</h3>
+    <p class="sub">每行一条：人群|情境|痛点原声|动机(functional/emotional/identity/social)|可接受价格。痛点原声与价格可留空。</p>
+    <div class="row">
+      <div><label>关联需求</label><select id="sv-demand"></select></div>
+      <div><label>批次标签</label><input id="sv-tag" placeholder="雨天通勤调研-Q4"></div>
+    </div>
+    <div style="margin-top:10px"><textarea id="sv-data" style="min-height:110px" placeholder="电瓶车上班族|雨天早高峰|普通雨衣罩不住电脑包|functional|99"></textarea></div>
+    <div style="margin-top:10px"><button class="primary" id="sv-submit">导入调研数据</button></div>
+    <div id="sv-result"></div>
+  </div>
+  <div class="card">
+    <h3>相关产品盘点（产品端）</h3>
+    <div class="row">
+      <div><label>关联需求</label><select id="pr-demand"></select></div>
+      <div><label>产品名</label><input id="pr-name" placeholder="某品牌加长雨衣"></div>
+      <div><label>关系</label><select id="pr-rel"><option value="direct">直接竞品</option><option value="indirect">间接竞品</option><option value="substitute">替代品</option></select></div>
+      <div><label>价格（元）</label><input id="pr-price" placeholder="89"></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div><label>目标人群</label><input id="pr-crowd" placeholder="电瓶车通勤者"></div>
+      <div><label>场景</label><input id="pr-scenario" placeholder="雨天通勤"></div>
+      <div><label>卖点</label><input id="pr-selling" placeholder="加长罩住电脑包"></div>
+      <div><label>短板</label><input id="pr-weakness" placeholder="像快递制服，携带不便"></div>
+      <div><label>覆盖动机</label>
+        <div style="display:flex;gap:10px;padding-top:6px;font-size:13px">
+          <label style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="pr-m-functional" style="width:auto">功能</label>
+          <label style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="pr-m-emotional" style="width:auto">情绪</label>
+          <label style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="pr-m-identity" style="width:auto">身份</label>
+          <label style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="pr-m-social" style="width:auto">社会关系</label>
+        </div>
+      </div>
+    </div>
+    <div style="margin-top:12px"><button class="primary" id="pr-submit">录入产品</button></div>
+  </div>
+  <div class="card">
+    <h3>机会看板（机会分 = 需求强度 × 供给空白 × 定义完整性加成）</h3>
+    <div class="fixed" style="margin-bottom:12px"><button class="ghost" id="op-refresh">刷新机会看板</button></div>
+    <div id="op-list"></div>
   </div>
 </section>
 
@@ -536,6 +584,8 @@ async function loadDemands() {
   const opts = rows.map(r => '<option value="' + r.demand.id + '">' + r.demand.id + ' - ' + esc(r.demand.title) + '</option>').join('');
   $('oe-demand').innerHTML = opts || '<option value="">请先创建需求</option>';
   $('os-demand').innerHTML = opts;
+  $('sv-demand').innerHTML = opts || '<option value="">请先创建需求</option>';
+  $('pr-demand').innerHTML = opts;
   if (!rows.length) { $('o-list').innerHTML = '<div class="empty">暂无需求对象。先回答"消费者提出了什么问题"。</div>'; return; }
   $('o-list').innerHTML = rows.map(r => {
     const dm = r.demand;
@@ -619,6 +669,88 @@ $('os-submit').onclick = async () => {
   } catch (e) { alert(e.message); }
 };
 
+async function refreshMiningSelects() {
+  const rows = await api('/api/demands');
+  const opts = rows.map(r => '<option value="' + r.demand.id + '">' + r.demand.id + ' - ' + esc(r.demand.title) + '</option>').join('');
+  $('sv-demand').innerHTML = opts || '<option value="">请先在 Tab 7 创建需求</option>';
+  $('pr-demand').innerHTML = opts;
+}
+
+function renderSurveySummary(s) {
+  let html = '<hr><div class="grid g4">' +
+    '<div class="metric"><div class="label">导入条数</div><div class="value">' + s.n + '</div></div>' +
+    '<div class="metric"><div class="label">痛点提及率</div><div class="value">' + (s.pain_mention_rate * 100).toFixed(0) + '%</div></div>' +
+    '<div class="metric"><div class="label">支付意愿中位数</div><div class="value">' + (s.wtp_median == null ? '-' : '¥' + s.wtp_median.toFixed(0)) + '</div></div>' +
+    '<div class="metric"><div class="label">样本充足度</div><div class="hint" style="font-size:12px;margin-top:8px">' + esc(s.adequacy_note) + '</div></div></div>';
+  if ((s.warnings || []).length) {
+    html += '<div class="verdict ITERATE" style="margin-top:10px"><b>调研警告</b><ul>' + s.warnings.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul></div>';
+  }
+  return html;
+}
+
+$('sv-submit').onclick = async () => {
+  try {
+    const did = parseInt($('sv-demand').value);
+    if (!did) throw new Error('请先在 Tab 7 创建需求');
+    const lines = $('sv-data').value.split('\n').map(x => x.trim()).filter(Boolean);
+    if (!lines.length) throw new Error('请粘贴至少一行调研数据');
+    const responses = lines.map(line => {
+      const parts = line.split(/[|｜]/).map(x => x.trim());
+      return {
+        crowd: parts[0] || '', situation: parts[1] || '', pain_quote: parts[2] || '',
+        motivation: ['functional','emotional','identity','social'].includes(parts[3]) ? parts[3] : null,
+        wtp: parts[4] && !isNaN(parseFloat(parts[4])) ? parseFloat(parts[4]) : null
+      };
+    });
+    const d = await api('/api/surveys', {method: 'POST', body: {
+      demand_id: did, batch_tag: $('sv-tag').value, responses
+    }});
+    $('sv-result').innerHTML = renderSurveySummary(d.summary);
+    $('sv-data').value = ''; $('sv-tag').value = '';
+    await loadDemands();
+  } catch (e) { alert(e.message); }
+};
+
+$('pr-submit').onclick = async () => {
+  try {
+    const did = parseInt($('pr-demand').value);
+    if (!did) throw new Error('请先在 Tab 7 创建需求');
+    const covered = ['functional','emotional','identity','social']
+      .filter(k => $('pr-m-' + k).checked);
+    await api('/api/products', {method: 'POST', body: {
+      demand_id: did, name: $('pr-name').value, relation: $('pr-rel').value,
+      price: $('pr-price').value && !isNaN(parseFloat($('pr-price').value)) ? parseFloat($('pr-price').value) : null,
+      target_crowd: $('pr-crowd').value, scenario: $('pr-scenario').value,
+      selling_point: $('pr-selling').value, weakness: $('pr-weakness').value,
+      covered_motivations: covered
+    }});
+    ['pr-name','pr-price','pr-crowd','pr-scenario','pr-selling','pr-weakness'].forEach(x => $(x).value = '');
+    ['pr-m-functional','pr-m-emotional','pr-m-identity','pr-m-social'].forEach(x => $(x).checked = false);
+    alert('产品已录入，点击「刷新机会看板」查看变化');
+  } catch (e) { alert(e.message); }
+};
+
+async function loadOpportunities() {
+  const rows = await api('/api/opportunities');
+  if (!rows.length) { $('op-list').innerHTML = '<div class="empty">暂无需求对象，先在 Tab 7 创建。</div>'; return; }
+  const ACT_COLOR = {'优先生产':'var(--ok)','差异化切入':'var(--warn)','先补证据再生产':'var(--warn)','观察与撤出':'var(--bad)'};
+  $('op-list').innerHTML = rows.map(r => {
+    const color = ACT_COLOR[r.production_action] || 'var(--muted)';
+    let html = '<hr><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>' + esc(r.title) + '</b>' +
+      '<span class="tag" style="background:' + color + '1a;color:' + color + '">' + esc(r.production_action) + '</span></div>';
+    html += '<div class="grid g4" style="margin-top:8px">' +
+      '<div class="metric"><div class="label">机会分</div><div class="value">' + (r.opportunity_score * 100).toFixed(0) + '</div></div>' +
+      '<div class="metric"><div class="label">需求强度</div><div class="value">' + (r.demand_strength * 100).toFixed(0) + '%</div><div class="hint">定义完整性 ' + (r.completeness * 100).toFixed(0) + '%</div></div>' +
+      '<div class="metric"><div class="label">供给空白</div><div class="value">' + (r.supply_gap * 100).toFixed(0) + '%</div><div class="hint">' + (r.coverage.n_products ? '已盘产品 ' + r.coverage.n_products + ' 个' : '未盘产品') + '</div></div>' +
+      '<div class="metric"><div class="label">调研 / 支付意愿</div><div class="value">' + (r.survey.n || 0) + ' 条</div><div class="hint">' + (r.survey.wtp_median != null ? '中位数 ¥' + r.survey.wtp_median.toFixed(0) : '无 WTP 数据') + '</div></div></div>';
+    html += '<b>依据</b><ul>' + r.reasons.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>';
+    html += '<p><b>运营建议</b>：' + esc(r.operation_advice) + '</p>';
+    return html;
+  }).join('');
+}
+
+$('op-refresh').onclick = () => loadOpportunities();
+
 (async function init() {
   try {
     await loadHypotheses();
@@ -627,6 +759,8 @@ $('os-submit').onclick = async () => {
     await loadArchive('');
     await loadLayaStatus();
     await loadDemands();
+    await refreshMiningSelects();
+    await loadOpportunities();
   } catch (e) {
     document.body.insertAdjacentHTML('afterbegin', '<div class="notice">初始化失败：' + esc(e.message) + '</div>');
   }

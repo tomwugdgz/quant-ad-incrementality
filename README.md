@@ -1,8 +1,8 @@
 # 量化广告系统与 AI 全流程数智化跟踪分析系统
 
-> **English keywords**: demand ontology · ad incrementality testing system · A/B test sample size calculator · two-proportion z-test · holdout control group · capacity decision engine · Laya System 1 fast inference · Monte Carlo simulation · pDOOH / community media analytics · AI commercialization
+> **English keywords**: demand ontology · dual-side mining (survey × product gap) · customer research data analysis · competitor product inventory · ad incrementality testing system · A/B test sample size calculator · two-proportion z-test · holdout control group · capacity decision engine · Laya System 1 fast inference · Monte Carlo simulation · AI commercialization
 >
-> 把「需求本体 → 提出假设 → 小范围测试 → 测量真实增量 → 按结果分配产能 → 失败档案」固化成一套可本地运行的闭环系统。
+> 把「需求本体 → 双端挖掘 → 提出假设 → 小范围测试 → 测量真实增量 → 按结果分配产能 → 失败档案」固化成一套可本地运行的闭环系统。
 >
 > Python 3.10+ ／ FastAPI ／ SQLite ／ 原生前端 ／ 可选 Laya System 1 快思维
 
@@ -18,6 +18,7 @@
 
 - [为什么写这个程序](#为什么写这个程序)
 - [需求本体论](#需求本体论)
+- [双端挖掘：客户调研 × 相关产品](#双端挖掘客户调研--相关产品)
 - [核心理念](#核心理念)
 - [系统架构](#系统架构)
 - [快速开始](#快速开始)
@@ -140,6 +141,55 @@ curl -X POST http://127.0.0.1:8000/api/hypotheses \
 
 ---
 
+## 双端挖掘：客户调研 × 相关产品
+
+需求本体回答「需求是什么」，双端挖掘回答「**该生产什么、怎么运营**」。两条输入通道分别从两端逼近同一个需求：
+
+| 端 | 输入 | 数据表 | 产出 |
+|---|---|---|---|
+| 用户需求端 | **客户调研数据**：人群 / 情境 / 痛点原声 / 动机 / 支付意愿 | `survey_responses` | 痛点提及率、动机分布、支付意愿中位数、样本充足度分级 |
+| 产品端 | **相关产品盘点**：竞品与替代品的价格 / 卖点 / 短板 / 覆盖动机 | `related_products` | 动机维度覆盖度、供给空白、价格带 |
+
+### 调研数据的诚实口径
+
+样本充足度分四级：`<30` 不足以支撑任何结论；`≥100` 只能看方向性信号；`≥300` 可支撑痛点排序与动机结构；`≥1000` 可支撑人群细分与定价区间。痛点提及率 `<20%` 自动警告「需求可能真实但低频，慎做大投入」。调研证据按「评论 / 用户原声」层（×0.3、自然信源）计入需求本体——调研证明需求存在性，不直接证明购买。
+
+### 机会看板：机会分 = 需求强度 × 供给空白 × 定义完整性加成
+
+- **需求强度**：需求本体的证据可信度；
+- **供给空白**：`1 − 现有产品对需求动机维度的覆盖率`；
+- **定义完整性**：需求五要素残缺时惩罚机会分——问题都没定义清楚，不配谈机会。
+
+四象限动作规则：
+
+| 需求强度 | 供给空白 | 动作 | 运营建议 |
+|---|---|---|---|
+| ≥0.5 | ≥0.5 | **优先生产** | 空白维度做主打卖点；增量实验验证后再扩产能 |
+| ≥0.5 | <0.5 | **差异化切入** | 不做同质新品；在未覆盖细节或价格带做运营型差异 |
+| <0.5 | ≥0.5 | **先补证据再生产** | 小范围测试与预售验证付费意愿，量产保持冻结 |
+| <0.5 | <0.5 | **观察与撤出** | 双端都弱：归档认知，资源转投其他需求 |
+
+附加规则：产品端无盘点记录时明确警告「供给空白判断不可信」；支付意愿中位数高于现有价格带上限时提示存在定价空间。
+
+### 双端挖掘 API
+
+```bash
+# 1) 批量导入客户调研（每条：人群/情境/痛点原声/动机/支付意愿）
+curl -X POST http://127.0.0.1:8000/api/surveys \
+  -H 'Content-Type: application/json' \
+  -d '{"demand_id":1,"batch_tag":"Q4调研","responses":[{"crowd":"电瓶车上班族","situation":"雨天早高峰","pain_quote":"雨衣罩不住电脑包","motivation":"functional","wtp":99}]}'
+
+# 2) 录入相关产品（声明卖点覆盖的动机维度）
+curl -X POST http://127.0.0.1:8000/api/products \
+  -H 'Content-Type: application/json' \
+  -d '{"demand_id":1,"name":"某品牌加长雨衣","relation":"direct","price":89,"covered_motivations":["functional"],"weakness":"像快递制服"}'
+
+# 3) 机会看板：全部需求按机会分排序
+curl http://127.0.0.1:8000/api/opportunities
+```
+
+---
+
 ## 核心理念
 
 1. **增量优先于归因**：平台归因记录参与者，增量实验测量反事实。决策只认后者。
@@ -233,6 +283,7 @@ sequenceDiagram
 | 模块 | 职责 | 不做什么 |
 |---|---|---|
 | `demand_ontology.py` | 需求对象、证据分级、幻觉折扣、完整性、状态机、假设草稿 | 不碰存储、不判统计显著性 |
+| `dual_mining.py` | 调研聚合、样本充足度、产品覆盖度、供给空白、机会评分与四象限建议 | 不生成需求证据的权重，不替代统计检验 |
 | `app.py` | API 路由、示例数据初始化、需求回写 | 不写统计逻辑 |
 | `statistics_engine.py` | 样本量、z 检验、CI、MDE 反算、CUPED | 不做业务判断 |
 | `decision_engine.py` | 五道硬门禁、产能决策 | 不碰存储、不调模型 |
@@ -250,16 +301,18 @@ ad-incrementality-lab/
 ├── config.py               # 配置；密钥只读环境变量
 ├── models.py               # Pydantic v2 数据模型
 ├── demand_ontology.py      # 需求本体论引擎：证据分级 / 完整性 / 状态机
+├── dual_mining.py          # 双端挖掘：调研聚合 × 产品覆盖 → 机会评分
 ├── statistics_engine.py    # 样本量 / z 检验 / 置信区间 / MDE / CUPED
 ├── decision_engine.py      # 产能决策规则 + 两个纪律
 ├── laya_client.py          # Laya System 1 决策引擎客户端
 ├── fast_decision.py        # 快思维层：秒级快判 + Monte Carlo 数据模拟
 ├── ai_analyzer.py          # AI 解读（规则优先，可选 LLM）
-├── database.py             # SQLite 持久化（含需求 / 证据 / 解法表）
-├── static/index.html       # 单页前端（7 个 Tab）
+├── database.py             # SQLite 持久化（含需求 / 证据 / 解法 / 调研 / 产品表）
+├── static/index.html       # 单页前端（8 个 Tab）
 ├── tests/test_engines.py   # 统计/决策引擎回归测试
 ├── tests/test_fast.py      # 快思维层测试（假客户端）
 ├── tests/test_ontology.py  # 需求本体引擎与回写闭环测试
+├── tests/test_mining.py    # 双端挖掘测试
 ├── requirements.txt
 └── data/ad_lab.sqlite3     # 运行时生成
 ```
@@ -280,10 +333,10 @@ python app.py
 
 浏览器打开 `http://127.0.0.1:8000`。接口文档在 `http://127.0.0.1:8000/docs`。
 
-首次启动自动写入示例数据：3 条假设、3 个实验、1 条失败档案，以及雨衣需求本体案例（1 条需求、5 个解法、4 级证据、1 条本体派生假设）。示例数据只在空库写入，重复启动不会产生重复记录。
+首次启动自动写入示例数据：3 条假设、3 个实验、1 条失败档案，雨衣需求本体案例（1 条需求、5 个解法、4 级证据、1 条本体派生假设），以及双端挖掘示例（6 条调研记录 + 3 个相关产品）。示例数据只在空库写入，重复启动不会产生重复记录。
 
 ```bash
-python -m pytest tests -q         # 36 passed
+python -m pytest tests -q         # 48 passed
 ```
 
 ---
@@ -439,6 +492,9 @@ Laya 是非自回归 System 1 决策引擎（[NandhaKishorM/laya](https://github
 **Q：需求本体论（demand ontology）在这个系统里怎么落地？**
 把「需求」作为一等业务对象存储（人群 × 情境 × 动机四维 × 取舍），证据按「点赞 0.1 → 评论 0.3 → 搜索 0.5 → 预售 0.8 → 复购 1.0」分级并对算法 / 付费信源打折；假设从需求草稿派生（`demand_ontology.draft_hypothesis()`），实验结论自动回写为需求证据并驱动状态机（OBSERVED → HYPOTHESIZED → TESTING → VALIDATED / FALSIFIED）。对应 Palantir 本体论的思路：把数据、逻辑、行动围绕业务对象组织，而不是散落在各自为政的报表里。
 
+**Q：客户调研数据和相关产品怎么变成生产与运营决策？**
+双端挖掘：需求端导入调研数据得到痛点提及率、动机分布、支付意愿与样本充足度；产品端盘点竞品得到动机维度覆盖度、供给空白与价格带。机会分 = 需求强度 × 供给空白 × 定义完整性加成，按四象限给出动作——优先生产 / 差异化切入 / 先补证据再生产 / 观察与撤出，每种动作都带具体运营建议。调研样本不足或产品端未盘点时系统会明确警告，不伪装成可靠结论。
+
 ---
 
 ## 作者
@@ -533,9 +589,9 @@ export LAYA_TIMEOUT_SECONDS="2"
 python -m pytest tests -q
 ```
 
-36 项测试，覆盖样本量数量级、z 检验显著性、MDE 往返一致性、CUPED 方差缩减、五类决策分支、Laya 降级路径、冲突覆盖逻辑、模拟可复现性，以及需求本体的证据分级排序、体积饱和、信源折扣、幻觉警告、五要素完整性、状态机流转和实验回写闭环。快思维测试用假客户端，数据库测试用临时库，均不依赖外部服务。
+48 项测试，覆盖样本量数量级、z 检验显著性、MDE 往返一致性、CUPED 方差缩减、五类决策分支、Laya 降级路径、冲突覆盖逻辑、模拟可复现性，需求本体的证据分级排序、体积饱和、信源折扣、幻觉警告、五要素完整性、状态机流转和实验回写闭环，以及双端挖掘的调研聚合、样本充足度分级、产品覆盖度、四象限机会建议和定价空间提示。快思维测试用假客户端，数据库测试用临时库，均不依赖外部服务。
 
-当前验证结果：`36 passed`。
+当前验证结果：`48 passed`。
 
 ---
 

@@ -104,6 +104,30 @@ def init_db() -> None:
                 note TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS survey_responses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                demand_id INTEGER,
+                batch_tag TEXT DEFAULT '',
+                crowd TEXT DEFAULT '',
+                situation TEXT DEFAULT '',
+                pain_quote TEXT DEFAULT '',
+                motivation TEXT DEFAULT '',
+                wtp REAL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS related_products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                demand_id INTEGER,
+                name TEXT NOT NULL,
+                relation TEXT DEFAULT 'direct',
+                target_crowd TEXT DEFAULT '',
+                scenario TEXT DEFAULT '',
+                price REAL,
+                selling_point TEXT DEFAULT '',
+                weakness TEXT DEFAULT '',
+                covered_motivations TEXT DEFAULT '[]',
+                created_at TEXT NOT NULL
+            );
             """
         )
         # 老库迁移：hypotheses 增加 demand_id 列（幂等）
@@ -115,7 +139,7 @@ def init_db() -> None:
 
 def _row_to_dict(row: sqlite3.Row) -> Dict:
     d = dict(row)
-    for key in ("tags", "reusable_tags", "motivations"):
+    for key in ("tags", "reusable_tags", "motivations", "covered_motivations"):
         if key in d:
             try:
                 d[key] = json.loads(d[key] or "[]")
@@ -446,6 +470,88 @@ def write_back_verdict(hypothesis_id: int, verdict: str, absolute_lift: float) -
 def count_demands() -> int:
     with _conn() as conn:
         return int(conn.execute("SELECT COUNT(*) FROM demands").fetchone()[0])
+
+
+# ---------- 双端挖掘：客户调研（需求端） + 相关产品（产品端） ----------
+def save_survey_batch(demand_id: Optional[int], batch_tag: str, responses: List[Dict]) -> int:
+    with _conn() as conn:
+        cur = conn.executemany(
+            """INSERT INTO survey_responses
+               (demand_id, batch_tag, crowd, situation, pain_quote, motivation, wtp, created_at)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            [
+                (demand_id, batch_tag, r.get("crowd", ""), r.get("situation", ""),
+                 r.get("pain_quote", ""), r.get("motivation", ""),
+                 r.get("wtp"), _now())
+                for r in responses
+            ],
+        )
+        conn.commit()
+    # 调研作为"评论/用户原声"层证据进入需求本体
+    if demand_id and responses:
+        add_demand_evidence(demand_id, {
+            "tier": "comment",
+            "description": f"客户调研批次「{batch_tag}」{len(responses)} 条",
+            "volume": len(responses),
+            "source_type": "organic",
+        })
+        refresh_demand_status(demand_id)
+    return len(responses)
+
+
+def list_survey_responses(demand_id: Optional[int] = None) -> List[Dict]:
+    with _conn() as conn:
+        if demand_id is None:
+            rows = conn.execute("SELECT * FROM survey_responses ORDER BY id DESC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM survey_responses WHERE demand_id=? ORDER BY id DESC",
+                (demand_id,),
+            ).fetchall()
+    out = []
+    for r in rows:
+        d = _row_to_dict(r)
+        if "wtp" in d:
+            d["wtp"] = None if d["wtp"] is None else float(d["wtp"])
+        out.append(d)
+    return out
+
+
+def create_related_product(data: Dict) -> int:
+    with _conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO related_products
+               (demand_id, name, relation, target_crowd, scenario, price,
+                selling_point, weakness, covered_motivations, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (
+                data.get("demand_id"), data["name"], data.get("relation", "direct"),
+                data.get("target_crowd", ""), data.get("scenario", ""),
+                data.get("price"), data.get("selling_point", ""),
+                data.get("weakness", ""),
+                json.dumps(data.get("covered_motivations", []), ensure_ascii=False),
+                _now(),
+            ),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def list_related_products(demand_id: Optional[int] = None) -> List[Dict]:
+    with _conn() as conn:
+        if demand_id is None:
+            rows = conn.execute("SELECT * FROM related_products ORDER BY id DESC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM related_products WHERE demand_id=? ORDER BY id DESC",
+                (demand_id,),
+            ).fetchall()
+    return [_row_to_dict(r) for r in rows]
+
+
+def count_survey_responses() -> int:
+    with _conn() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM survey_responses").fetchone()[0])
 
 
 def link_hypothesis_demand(hypothesis_id: int, demand_id: int) -> None:
