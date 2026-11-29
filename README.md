@@ -6,7 +6,7 @@
 >
 > Python 3.10+ ／ FastAPI ／ SQLite ／ 原生前端 ／ 可选 Laya System 1 快思维
 
-**作者**：[Tom Wu（duckwolf）](https://duckwolf.cn/my.html) — AI 商业化专家，22 年户外广告从业，现居广州，亲邻科技 AI 部门，AIAdPlacer / GEO-platform / MTO 作者。个人站：[duckwolf.com](https://duckwolf.com)。
+**作者**：[Tom Wu（duckwolf）](https://duckwolf.cn/my.html) — AI 商业化专家，22 年户外广告从业，现居广州，亲邻科技 AI 部门，AIAdPlacer / GEO-platform / MTO 作者。个人站：[duckwolf.cn](https://duckwolf.cn)。
 
 数据落本地 SQLite，统计内核自研，AI 解读默认走内置规则引擎（零外部调用、零幻觉）。所有数字由统计引擎产出，AI 只负责组织证据，不参与造数。
 
@@ -361,7 +361,7 @@ Laya 是非自回归 System 1 决策引擎（[NandhaKishorM/laya](https://github
 
 | 信息 | 内容 |
 |---|---|
-| 个人站 | [duckwolf.com](https://duckwolf.com) ／ [duckwolf.cn/my.html](https://duckwolf.cn/my.html)（作者主页） |
+| 个人站 | [duckwolf.cn](https://duckwolf.cn) ／ [duckwolf.cn/my.html](https://duckwolf.cn/my.html)（作者主页） |
 | 定位 | AI 商业化 · pDOOH · GEO / MTO · 社区门禁媒体 |
 | 在做的事 | [AIAdPlacer](https://github.com/tomwugdgz/AIAdPlacer)（社区媒体 AI 投放）· [GEO-platform](https://github.com/tomwugdgz/GEO-platform)（品牌 GEO 诊断）· MTO（机器信任优化，主张提出者） |
 | 完整履历 | PCCW → 德高中国 → 世通华纳 → 门户传媒 → 巴士在线（002188）→ 梯影传媒 → 华语传媒 → 亲邻科技 AI 部门，详见 [duckwolf.cn/about.html](http://duckwolf.cn/about.html) |
