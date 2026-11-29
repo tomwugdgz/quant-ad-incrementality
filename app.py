@@ -1,0 +1,332 @@
+"""量化广告系统与 AI 全流程数智化跟踪分析系统 —— API 服务入口。
+
+启动：python app.py  →  http://127.0.0.1:8000
+"""
+from __future__ import annotations
+
+from typing import List, Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import database as db
+from ai_analyzer import analyze
+from config import BASE_DIR
+from decision_engine import decide
+from fast_decision import quick_decide, simulate
+from laya_client import get_client
+from models import (
+    AnalysisResponse,
+    ArchiveCreate,
+    ExperimentCreate,
+    ExperimentResultRequest,
+    FastJudgeRequest,
+    HypothesisCreate,
+    SampleSizeRequest,
+    SimulationRequest,
+)
+from statistics_engine import calculate_sample_size, two_proportion_z_test
+
+app = FastAPI(
+    title="量化广告与AI全流程数智化跟踪分析系统",
+    version="1.0.0",
+    description="假设 → 样本量 → 增量实验 → 决策 → 失败档案的闭环系统",
+)
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+
+
+class Message(BaseModel):
+    message: str
+    id: Optional[int] = None
+
+
+# ---------- 页面 ----------
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(BASE_DIR / "static" / "index.html")
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "version": "1.0.0"}
+
+
+# ---------- 样本量 ----------
+@app.post("/api/sample-size")
+def api_sample_size(req: SampleSizeRequest):
+    try:
+        result = calculate_sample_size(
+            baseline_rate=req.baseline_rate,
+            mde=req.mde,
+            mde_type=req.mde_type,
+            alpha=req.alpha,
+            power=req.power,
+            allocation=req.allocation,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return result.to_dict()
+
+
+# ---------- 假设 ----------
+@app.post("/api/hypotheses", response_model=HypothesisCreate)
+def api_create_hypothesis(req: HypothesisCreate):
+    hid = db.create_hypothesis(req.model_dump())
+    return {**req.model_dump(), "id": hid, "created_at": ""}
+
+
+@app.get("/api/hypotheses")
+def api_list_hypotheses():
+    return db.list_hypotheses()
+
+
+# ---------- 实验 ----------
+@app.post("/api/experiments")
+def api_create_experiment(req: ExperimentCreate):
+    if not db.get_experiment(req.hypothesis_id) and not any(
+        h["id"] == req.hypothesis_id for h in db.list_hypotheses()
+    ):
+        raise HTTPException(status_code=404, detail="假设不存在")
+    eid = db.create_experiment(req.model_dump())
+    return {**req.model_dump(), "id": eid, "status": "RUNNING", "created_at": ""}
+
+
+@app.get("/api/experiments")
+def api_list_experiments():
+    return db.list_experiments()
+
+
+@app.post("/api/experiments/{experiment_id}/analyze", response_model=AnalysisResponse)
+def api_analyze(experiment_id: int, req: ExperimentResultRequest):
+    exp = db.get_experiment(experiment_id)
+    if not exp:
+        raise HTTPException(status_code=404, detail="实验不存在")
+    try:
+        st = two_proportion_z_test(
+            req.n_control, req.conv_control,
+            req.n_treatment, req.conv_treatment,
+            req.alpha,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    st_dict = st.to_dict()
+    dec = decide(
+        st_dict,
+        planned_n_control=exp["planned_n_control"],
+        planned_n_treatment=exp["planned_n_treatment"],
+        business_threshold=exp["business_threshold"],
+        guardrail_degraded=exp["guardrail_degraded"],
+        guardrail_metric=exp["guardrail_metric"],
+        campaign_owner=exp["campaign_owner"],
+        control_owner=exp["control_owner"],
+        alpha=req.alpha,
+    )
+    hyp = next(
+        (h for h in db.list_hypotheses() if h["id"] == exp["hypothesis_id"]),
+        None,
+    )
+    ai = analyze({"statistics": st_dict, "decision": dec.to_dict(), "hypothesis": hyp})
+
+    payload = {**st_dict, "decision": dec.to_dict(), "ai_interpretation": ai}
+    db.save_result(experiment_id, payload, dec.verdict)
+    if dec.verdict in ("STOP", "ITERATE"):
+        db.update_experiment_status(experiment_id, "CLOSED")
+
+    return {
+        "statistics": st_dict,
+        "decision": dec.to_dict(),
+        "ai_interpretation": ai,
+    }
+
+
+@app.get("/api/experiments/{experiment_id}/results")
+def api_results(experiment_id: int):
+    return db.list_results(experiment_id)
+
+
+# ---------- 失败档案 ----------
+@app.post("/api/archive", response_model=ArchiveCreate)
+def api_create_archive(req: ArchiveCreate):
+    exp = db.get_experiment(req.experiment_id)
+    if not exp:
+        raise HTTPException(status_code=404, detail="实验不存在")
+    results = db.list_results(req.experiment_id)
+    if results:
+        sample_size = results[0]["n_control"] + results[0]["n_treatment"]
+    else:
+        sample_size = exp["planned_n_control"] + exp["planned_n_treatment"]
+    period = f"{exp['start_date'] or '未填'} / {exp['period_days']}天"
+    aid = db.create_archive(req.model_dump(), exp["name"], sample_size, period)
+    db.update_experiment_status(req.experiment_id, "ARCHIVED")
+    return {**req.model_dump(), "id": aid, "title": exp["name"],
+            "sample_size": sample_size, "period": period, "created_at": ""}
+
+
+@app.get("/api/archive")
+def api_list_archive(q: str = ""):
+    return db.list_archive(q)
+
+
+# ---------- 快思维：Laya 秒级判断与数据模拟 ----------
+@app.get("/api/fast/status")
+def api_fast_status():
+    client = get_client()
+    return {
+        "available": client.health(force=True),
+        "base_url": client.base_url,
+        "endpoint": "/v1/systemone",
+        "model": client.model or "auto-router",
+        "lang": client.lang,
+        "timeout_seconds": client.timeout,
+    }
+
+
+@app.post("/api/fast/judge")
+def api_fast_judge(req: FastJudgeRequest):
+    exp = db.get_experiment(req.experiment_id)
+    if not exp:
+        raise HTTPException(status_code=404, detail="实验不存在")
+    try:
+        st = two_proportion_z_test(
+            req.n_control, req.conv_control,
+            req.n_treatment, req.conv_treatment,
+            req.alpha,
+        ).to_dict()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    hard = decide(
+        st,
+        planned_n_control=exp["planned_n_control"],
+        planned_n_treatment=exp["planned_n_treatment"],
+        business_threshold=exp["business_threshold"],
+        guardrail_degraded=exp["guardrail_degraded"],
+        guardrail_metric=exp["guardrail_metric"],
+        campaign_owner=exp["campaign_owner"],
+        control_owner=exp["control_owner"],
+        alpha=req.alpha,
+    )
+    return quick_decide(st, hard.to_dict(), exp)
+
+
+@app.post("/api/fast/simulate")
+def api_fast_simulate(req: SimulationRequest):
+    try:
+        return simulate(
+            baseline_rate=req.baseline_rate,
+            true_lift=req.true_lift,
+            n_control=req.n_control,
+            n_treatment=req.n_treatment,
+            trials=req.trials,
+            alpha=req.alpha,
+            business_threshold=req.business_threshold,
+            campaign_owner=req.campaign_owner,
+            control_owner=req.control_owner,
+            guardrail_degraded=req.guardrail_degraded,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+# ---------- 示例数据 ----------
+def _run_and_save(exp_id: int, n_c: int, c_c: int, n_t: int, c_t: int, threshold: float = 0.003):
+    exp = db.get_experiment(exp_id)
+    st = two_proportion_z_test(n_c, c_c, n_t, c_t).to_dict()
+    dec = decide(
+        st,
+        planned_n_control=exp["planned_n_control"],
+        planned_n_treatment=exp["planned_n_treatment"],
+        business_threshold=threshold,
+        guardrail_degraded=exp["guardrail_degraded"],
+        guardrail_metric=exp["guardrail_metric"],
+        campaign_owner=exp["campaign_owner"],
+        control_owner=exp["control_owner"],
+    )
+    ai = analyze({"statistics": st, "decision": dec.to_dict(), "hypothesis": {}})
+    db.save_result(exp_id, {**st, "decision": dec.to_dict(), "ai_interpretation": ai}, dec.verdict)
+    if dec.verdict in ("STOP", "ITERATE"):
+        db.update_experiment_status(exp_id, "CLOSED")
+
+
+def seed_demo_data() -> None:
+    """仅在空库时写入，重复调用不会产生重复数据。"""
+    if db.count_hypotheses() > 0:
+        return
+    size = calculate_sample_size(0.008, 0.003, "absolute")
+
+    h1 = db.create_hypothesis({
+        "title": "价格敏感型用户更在意赠品而非直降",
+        "audience": "近90天浏览未购、价格敏感型老客",
+        "pain_point": "对单价敏感，加购后犹豫不下单",
+        "selling_point": "加赠小样 + 限时券",
+        "expected_result": "转化率由 0.8% 提升至 1.1%（+0.3pp）",
+        "owner": "增长组",
+        "tags": ["价格敏感", "赠品", "老客"],
+    })
+    h2 = db.create_hypothesis({
+        "title": "新客首单免邮降低决策门槛",
+        "audience": "首次访问的新客",
+        "pain_point": "担心运费与售后成本",
+        "selling_point": "首单包邮",
+        "expected_result": "转化率提升 0.3pp",
+        "owner": "增长组",
+        "tags": ["新客", "免邮"],
+    })
+    h3 = db.create_hypothesis({
+        "title": "短视频前3秒突出赠品提升点击",
+        "audience": "短视频信息流泛人群",
+        "pain_point": "前3秒信息密度低，划走率高",
+        "selling_point": "开屏即展示赠品",
+        "expected_result": "转化率提升 0.1pp",
+        "owner": "内容组",
+        "tags": ["短视频", "创意"],
+    })
+
+    common = {
+        "planned_n_control": size.n_control,
+        "planned_n_treatment": size.n_treatment,
+        "primary_metric": "转化率",
+        "guardrail_metric": "退款率",
+        "guardrail_degraded": False,
+        "campaign_owner": "投放组-张",
+        "control_owner": "实验平台-李",
+        "start_date": "2026-10-08",
+        "period_days": 14,
+    }
+    e1 = db.create_experiment({**common, "hypothesis_id": h1, "name": "EXP-001 赠品 vs 直降",
+                               "business_threshold": 0.003})
+    e2 = db.create_experiment({**common, "hypothesis_id": h2, "name": "EXP-002 首单免邮文案",
+                               "business_threshold": 0.003, "start_date": "2026-10-22"})
+    e3 = db.create_experiment({**common, "hypothesis_id": h3, "name": "EXP-003 短视频前3秒",
+                               "business_threshold": 0.001, "start_date": "2026-11-05",
+                               "planned_n_control": 100000, "planned_n_treatment": 100000})
+
+    _run_and_save(e1, 16500, 132, 16500, 182, 0.003)     # 0.8% vs 1.10% → SCALE
+    _run_and_save(e2, 16000, 128, 16000, 136, 0.003)     # 0.8% vs 0.85% → STOP
+    _run_and_save(e3, 100000, 800, 100000, 890, 0.001)   # 0.8% vs 0.89% → ITERATE
+
+    db.create_archive(
+        {
+            "experiment_id": e2,
+            "termination_reason": "达到计划样本量后 p>0.05，置信区间含 0，无新增销售证据",
+            "result_summary": "对照组 0.80%，实验组 0.85%，增量 +0.05pp，不显著",
+            "lessons": "免邮权益对新客决策影响弱于预期；下次只改权益表达方式，不同时改落地页",
+            "reusable_tags": ["新客", "免邮", "不显著", "权益无效"],
+        },
+        "EXP-002 首单免邮文案", 32000, "2026-10-22 / 14天",
+    )
+    db.update_experiment_status(e2, "ARCHIVED")
+
+
+@app.on_event("startup")
+def on_startup():
+    db.init_db()
+    seed_demo_data()
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="info")

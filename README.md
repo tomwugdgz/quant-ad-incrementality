@@ -1,0 +1,396 @@
+# 量化广告系统与 AI 全流程数智化跟踪分析系统
+
+> 把「提出假设 → 小范围测试 → 测量真实增量 → 按结果分配产能 → 失败档案」固化成一套可本地运行的闭环系统。
+>
+> Python 3.10+ ／ FastAPI ／ SQLite ／ 原生前端 ／ 可选 Laya System 1 快思维
+
+数据落本地 SQLite，统计内核自研，AI 解读默认走内置规则引擎（零外部调用、零幻觉）。所有数字由统计引擎产出，AI 只负责组织证据，不参与造数。
+
+---
+
+## 目录
+
+- [为什么写这个程序](#为什么写这个程序)
+- [核心理念](#核心理念)
+- [系统架构](#系统架构)
+- [快速开始](#快速开始)
+- [一个完整例子](#一个完整例子)
+- [核心 API](#核心-api)
+- [快思维层（Laya System 1）](#快思维层laya-system-1)
+- [数据模拟](#数据模拟)
+- [统计方法](#统计方法)
+- [外部验证来源](#外部验证来源)
+- [关键工程取舍](#关键工程取舍)
+- [配置](#配置)
+- [测试](#测试)
+- [注意事项](#注意事项)
+
+---
+
+## 为什么写这个程序
+
+### 问题起点
+
+广告平台的归因报表回答的是「**谁参与了转化**」，回答不了「**没有这次营销会少卖多少**」。两者不是一回事。
+
+平台会把一个本来就会购买的用户记成广告转化。照着这种归因扩量，预算花在「本来就会成交的人」身上，报表好看，增量是零。真实业务里反复出现三类问题：
+
+1. 哪些创意真正有效；
+2. 哪些人群值得投；
+3. 广告究竟带来了多少新增销售。
+
+增量实验回答的是第三类，也是前两类能否成立的前提。 **增量 = 实验组转化率 − 对照组转化率** 。对照组不接触或低强度接触广告，提供「没有这次营销」的反事实基准。
+
+### 两个纪律
+
+方法本身不复杂，难在执行纪律。系统把两条纪律写进代码，而不是留在文档里：
+
+| 纪律 | 为什么要 | 代码落点 |
+|---|---|---|
+| 持续保留对照组，由独立于投放团队的人管理 | 否则优化算法会只找容易成交的人，对照组被污染，增量被高估 | `is_control_independent()`：负责人相同即返回 `BLOCKED_CONTROL_LEAK`，不进扩量分支 |
+| 建立失败档案 | 止损经验可复用，避免换团队后重复踩同一个坑 | `failure_archive` 表 + 关键词搜索 API |
+
+### 为什么加入快思维
+
+快消费者场景下，判断窗口很短。用生成式 LLM 逐 token 写一段分析再做判断，慢且要解析文本。
+
+Laya 不是生成式 LLM，而是**非自回归 System 1 决策引擎**：一次前向传播输出 `choice`（多选一）、`score`（等级）、`noul`（是/否概率），返回校准概率，不生成文字。它适合「快判断」，不适合「慢推理」。
+
+但快不能牺牲纪律。因此本系统把判断分成两层：统计规则决定最终动作，Laya 只提供概率信号。冲突时标记 `overridden=true`，最终动作仍以硬规则为准。
+
+---
+
+## 核心理念
+
+1. **增量优先于归因**：平台归因记录参与者，增量实验测量反事实。决策只认后者。
+2. **量产放最后**：付费意愿稳定、增量显著才扩大投放和生产；未达阈值就停、改、换方向。不可逆投入放在最后。
+3. **每次只改一个变量**：人群、出价、赠品、创意分开测，否则无法判断原因。
+4. **五道硬门禁不可覆盖**：对照组独立、护栏指标、样本量达标、统计显著、业务阈值，任一不过都不能扩量。
+5. **零幻觉**：AI 解读层的每个数字都来自统计引擎；无 API Key 时用规则引擎，绝不编造数据。
+6. **失败可复用**：终止原因、样本、周期、结果、经验教训全部结构化归档。
+
+---
+
+## 系统架构
+
+### 分层视图
+
+```mermaid
+flowchart TB
+    subgraph L1["输入层"]
+        H["假设管理<br/>人群 / 痛点 / 卖点 / 预期"]
+    end
+    subgraph L2["设计层"]
+        S["样本量计算<br/>calculate_sample_size()"]
+    end
+    subgraph L3["测量层"]
+        T["统计引擎<br/>z 检验 · 置信区间 · 功效 · MDE"]
+    end
+    subgraph L4["决策层（硬门禁）"]
+        D["决策引擎 decide()<br/>SCALE / ITERATE / STOP / KEEP_RUNNING / 两种阻断"]
+    end
+    subgraph L5["快思维层"]
+        L["Laya System 1<br/>choice · score · noul"]
+        M["Monte Carlo<br/>数据模拟 seed=42"]
+    end
+    subgraph L6["解读层"]
+        A["AI 解读<br/>规则引擎 / 可选 LLM"]
+    end
+    subgraph L7["沉淀层"]
+        F["失败档案<br/>可搜索复用"]
+    end
+    H --> S --> T --> D
+    D --> A
+    D --> F
+    M --> L
+    D -.概率信号.-> L
+    L -.冲突则 overridden.-> D
+```
+
+### 一次分析的调用链
+
+```mermaid
+sequenceDiagram
+    participant U as 前端 Tab
+    participant API as FastAPI
+    participant DB as SQLite
+    participant SE as 统计引擎
+    participant DE as 决策引擎
+    participant LY as Laya
+    U->>API: 录入两组样本量与转化数
+    API->>DB: 读取实验配置（计划样本量 / 阈值 / 负责人）
+    API->>SE: 两比例 z 检验 + CI + 实际功效
+    SE-->>API: 统计结果
+    API->>DE: 五道硬门禁
+    DE-->>API: 最终动作
+    opt 快思维可用
+        API->>LY: POST /v1/systemone（一次前向，3 个问题）
+        LY-->>API: choice/score/noul + answer_confidence
+        Note over API: 不一致则标记 overridden，最终动作不变
+    end
+    API->>DB: 保存结果
+    API-->>U: 统计 + 决策 + 解读
+```
+
+### 模块职责
+
+| 模块 | 职责 | 不做什么 |
+|---|---|---|
+| `app.py` | API 路由、示例数据初始化 | 不写统计逻辑 |
+| `statistics_engine.py` | 样本量、z 检验、CI、MDE 反算、CUPED | 不做业务判断 |
+| `decision_engine.py` | 五道硬门禁、产能决策 | 不碰存储、不调模型 |
+| `laya_client.py` | Laya `/v1/systemone` 契约封装、健康探测 | 不解释结果 |
+| `fast_decision.py` | 快判信号抽取、冲突标记、Monte Carlo 模拟 | 不覆盖硬规则 |
+| `ai_analyzer.py` | 规则解读、可选 LLM | 不产出新数字 |
+| `database.py` | SQLite CRUD | 不含业务规则 |
+| `static/index.html` | 六步单页界面 | 无外部 CDN 依赖 |
+
+### 目录结构
+
+```
+ad-incrementality-lab/
+├── app.py                  # FastAPI 入口 + API 路由 + 示例数据
+├── config.py               # 配置；密钥只读环境变量
+├── models.py               # Pydantic v2 数据模型
+├── statistics_engine.py    # 样本量 / z 检验 / 置信区间 / MDE / CUPED
+├── decision_engine.py      # 产能决策规则 + 两个纪律
+├── laya_client.py          # Laya System 1 决策引擎客户端
+├── fast_decision.py        # 快思维层：秒级快判 + Monte Carlo 数据模拟
+├── ai_analyzer.py          # AI 解读（规则优先，可选 LLM）
+├── database.py             # SQLite 持久化
+├── static/index.html       # 单页前端（6 个 Tab）
+├── tests/test_engines.py   # 统计/决策引擎回归测试
+├── tests/test_fast.py      # 快思维层测试（假客户端）
+├── requirements.txt
+└── data/ad_lab.sqlite3     # 运行时生成
+```
+
+---
+
+## 快速开始
+
+前提：Python 3.10+（推荐 3.11）。
+
+```bash
+cd ad-incrementality-lab
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt
+python app.py
+```
+
+浏览器打开 `http://127.0.0.1:8000`。接口文档在 `http://127.0.0.1:8000/docs`。
+
+首次启动自动写入 3 条假设、3 个实验和 1 条失败档案，示例数据只在空库写入，重复启动不会产生重复记录。
+
+```bash
+python -m pytest tests -q         # 21 passed
+```
+
+---
+
+## 一个完整例子
+
+**问题**：价格敏感型老客更在意赠品而非直降。基线转化率 0.8%，想检测提升到 1.1%（+0.3pp）。
+
+**第一步：算样本量**。α=0.05、功效=80%、1:1 分流 → 对照组 **16,412**，实验组 **16,412**，总计 **32,824**。
+
+**第二步：跑实验**。对照组持续保留，由独立于投放团队的人管理；每次只改赠品这一个变量。
+
+**第三步：测增量**。
+
+| 指标 | 对照组 | 实验组 |
+|---|---|---|
+| 样本量 | 16,500 | 16,500 |
+| 转化数 | 132 | 182 |
+| 转化率 | 0.80% | 1.10% |
+
+增量 **+0.303pp**，两比例 z 检验 p=**0.00458**，95% CI 不含 0。
+
+**第四步：分配产能**。增量超过业务阈值 0.3pp、护栏指标未恶化、对照组独立、样本量达标 → 决策 **SCALE**。分阶段扩量，每阶段保留持续对照组。
+
+**反例**：EXP-002「首单免邮文案」得到 0.80% vs 0.85%，增量 +0.05pp 且不显著 → **STOP**，写入失败档案，记录「免邮权益对新客决策影响弱于预期；下次只改权益表达方式」。
+
+---
+
+## 核心 API
+
+```bash
+# 1) 样本量：基线 0.8%，想检测 +0.3pp，α=0.05，功效 80%
+curl -X POST http://127.0.0.1:8000/api/sample-size \
+  -H 'Content-Type: application/json' \
+  -d '{"baseline_rate":0.008,"mde":0.003,"mde_type":"absolute","alpha":0.05,"power":0.8,"allocation":1}'
+
+# 2) 分析实验 1：对照组 132/16500，实验组 182/16500
+curl -X POST http://127.0.0.1:8000/api/experiments/1/analyze \
+  -H 'Content-Type: application/json' \
+  -d '{"n_control":16500,"conv_control":132,"n_treatment":16500,"conv_treatment":182,"alpha":0.05}'
+
+# 3) 搜索失败档案
+curl 'http://127.0.0.1:8000/api/archive?q=免邮'
+
+# 4) Laya 快思维秒级快判（硬规则优先）
+curl -X POST http://127.0.0.1:8000/api/fast/judge \
+  -H 'Content-Type: application/json' \
+  -d '{"experiment_id":1,"n_control":16500,"conv_control":132,"n_treatment":16500,"conv_treatment":182,"alpha":0.05}'
+
+# 5) 数据模拟：真实增量 0.3pp、样本 16412/组、重复 200 次
+curl -X POST http://127.0.0.1:8000/api/fast/simulate \
+  -H 'Content-Type: application/json' \
+  -d '{"baseline_rate":0.008,"true_lift":0.003,"n_control":16412,"n_treatment":16412,"trials":200,"business_threshold":0.003}'
+
+# 6) 查看 Laya 连接状态
+curl http://127.0.0.1:8000/api/fast/status
+```
+
+### 步骤与代码映射
+
+| 步骤 | 前端位置 | 后端实现 |
+|---|---|---|
+| 提出假设 | Tab 1 | `HypothesisCreate` → `hypotheses` 表 |
+| 小范围测试 | Tab 2 | `calculate_sample_size()`；实验表记录计划样本量 |
+| 测量真实增量 | Tab 3 | `two_proportion_z_test()`：增量 = 实验组转化率 − 对照组转化率 |
+| 按结果分配产能 | Tab 4 | `decide()`：SCALE / ITERATE / STOP / KEEP_RUNNING / 两种阻断 |
+| 纪律一：独立对照组 | 建实验表单 | `is_control_independent()`，负责人相同则阻断扩量 |
+| 纪律二：失败档案 | Tab 5 | `failure_archive` 表 + 关键词复用搜索 |
+| 快思维快判 | Tab 6 | `laya_client.py` + `fast_decision.quick_decide()` |
+| 数据模拟 | Tab 6 | `fast_decision.simulate()`，seed=42 可复现 |
+
+---
+
+## 快思维层（Laya System 1）
+
+### 分层纪律
+
+| 层 | 角色 | 能否覆盖 |
+|---|---|---|
+| 统计引擎 + 决策引擎 | 慢思维，硬门禁 | 最终动作由它决定 |
+| Laya 快思维 | 秒级概率信号、排序建议 | 不能覆盖硬规则；冲突时标记 `overridden=true` |
+| 规则/LLM 解读 | 解释与证据组织 | 只呈现，不改数值 |
+
+### 构造的问题
+
+一次请求共用一次文本读取，三个问题一起返回：
+
+| 问题 id | 类型 | 作用 |
+|---|---|---|
+| `capacity_action` | choice | 下一步产能动作：scale / iterate / stop / hold |
+| `confidence_level` | score | 证据可信度：低 / 中 / 高 |
+| `worth_preorder` | noul | 是否值得进入实物样品与付费预售 |
+
+自动执行判断只读 `answer_confidence`，不看 `confidence`——官方文档明确说明两者算法不同。Laya 不可用时 `laya_available=false`，统计与硬规则照常工作，绝不伪造输出。
+
+选项文字保持简短：Laya 用 192 个 token 的窗口读选项，长选项会触发 422 或降低准确率。
+
+### 部署 Laya
+
+自托管，数据不出本机：
+
+```bash
+pip install "laya[serve]"
+laya-serve --port 8001      # 本系统占 8000，Laya 用 8001
+curl http://127.0.0.1:8001/health
+```
+
+托管 Laya API：设 `LAYA_BASE_URL=https://api.laya-ai.com/v1`、`LAYA_API_KEY=你的key`。注册送 20 次调用，每 1000 次约 $0.05。
+
+---
+
+## 数据模拟
+
+`simulate()` 用固定 seed=42 的二项分布重复抽样，统计 SCALE / ITERATE / STOP / KEEP_RUNNING 的出现比例，回答「这个增量在当前样本量下是否稳定」。
+
+实测：基线 0.8%、真实增量 0.3pp、样本 16,412/组、200 次模拟 → 显著率 **78%**，决策分布 **SCALE 41% / ITERATE 37% / STOP 22%**。
+
+这个分布说明「统计显著」不等于「值得投」——业务阈值过滤掉了约三分之一。样本不足时显著率会明显低于预期，可提前发现 underpowered 测试。固定 seed 保证结果可复现，不做无法追溯的随机结论。
+
+---
+
+## 统计方法
+
+- **样本量**：两比例检验，双侧 α、功效 1−β、可自定义分流比。
+  `n_c = [z(1−α/2)·√((1+1/r)·p̄(1−p̄)) + z(1−β)·√(p₁(1−p₁)+p₂(1−p₂)/r)]² / Δ²`
+- **显著性**：pooled SE 的 z 检验；**置信区间**：unpooled Wald，两者不可混用。
+- **增量**：绝对百分点差；相对提升 = 差值 / 对照组转化率。
+- **MDE 反算**：二分搜索满足目标功效的最小效应。
+- **CUPED**：`cuped_adjust(y, x)` 用实验前协变量降方差；需要逐用户级数据，聚合数据不要用。
+
+---
+
+## 外部验证来源
+
+开发前检索了 GitHub 与官方文档（2026-11-29），取舍如下：
+
+| 来源 | 用途 |
+|---|---|
+| [antocci/ab-test-calculator](https://github.com/antocci/ab-test-calculator) | 样本量公式与 MDE 反算的交叉参照 |
+| [balancedscorpion/sample-size-calculator](https://github.com/balancedscorpion/sample-size-calculator) | CUPED 与功效分析的功能参照 |
+| [ViswaGarapati/Advertising-Incrementality](https://github.com/ViswaGarapati/Advertising-Incrementality) | 广告增量实验的字段与看板参照 |
+| [felipeandrade91/causal-inference-experimentation](https://github.com/felipeandrade91/causal-inference-experimentation) | 异质效应 / DoubleML 的方向参照（本版未引入） |
+| Fleiss, *Statistical Methods for Rates and Proportions*, 3rd ed. | 两比例样本量公式 |
+| Deng et al., *Improving the Sensitivity of Online Controlled Experiments*, KDD 2013 | CUPED 方法 |
+| [NandhaKishorM/laya](https://github.com/NandhaKishorM/laya) + [Laya API 文档](https://laya-ai.com/zh/laya-api) | `/v1/systemone` 契约、`answer_confidence` 使用规则 |
+
+**为什么不直接用现成项目**：GitHub 上的增量分析项目多为 Notebook，依赖 Criteo 等公开大文件，是分析脚本而非跟踪系统，缺少假设管理、失败档案、产能决策闭环。本系统改成「自己的实验数据 → 统计 → 决策 → 归档」闭环，可直接接入真实业务。
+
+---
+
+## 关键工程取舍
+
+1. **不引入 DoubleML / 外部数据集**：避免外部数据依赖，保留后续接入的空间。
+2. **AI 层默认不联网**：无 `AI_API_KEY` 时由规则引擎解读，所有数字来自统计引擎；配置后自动切 LLM，失败自动回退。
+3. **两个纪律做进代码**：对照组负责人相同直接 `BLOCKED_CONTROL_LEAK`；失败归档是独立表和独立 API。
+4. **样本量未达标不判胜负**：返回 `KEEP_RUNNING`，防止 peeking 抬高假阳性。
+5. **护栏优先于主指标**：`guardrail_degraded=True` 时即使主指标显著也阻断扩量。
+6. **业务阈值独立于统计阈值**：显著不等于值得投；增量低于 `business_threshold` 判 `ITERATE`。
+7. **析构操作安全**：示例数据只在空库写入；归档不删除实验，只改状态为 `ARCHIVED`。
+8. **Laya 只做快信号，不做终审**：硬规则不可被覆盖，避免为速度牺牲对照组纪律。
+9. **枚举归一化**：Laya 返回小写键（`scale`/`hold`），硬规则用大写枚举（`SCALE`/`KEEP_RUNNING`），比对前统一映射。
+10. **数据模拟固定 seed**：结果可复现。
+
+---
+
+## 配置
+
+密钥只从环境变量读取，不硬编码到代码。
+
+LLM 解读（可选，与 Laya 互不影响）：
+
+```bash
+export AI_API_KEY="你的密钥"
+export AI_BASE_URL="https://api.openai.com/v1"
+export AI_MODEL="gpt-4o-mini"
+```
+
+Laya 快思维：
+
+```bash
+export LAYA_BASE_URL="http://127.0.0.1:8001"   # 自托管；托管填 https://api.laya-ai.com/v1
+export LAYA_API_KEY=""                          # 自托管可留空；托管必填
+export LAYA_MODEL=""                            # 留空自动路由 checkpoint
+export LAYA_TIMEOUT_SECONDS="2"
+```
+
+配置后重启 `python app.py`。未配置 LLM 时前端显示 `rule`，配置成功显示 `llm`。
+
+---
+
+## 测试
+
+```bash
+python -m pytest tests -q
+```
+
+21 项测试，覆盖样本量数量级、z 检验显著性、MDE 往返一致性、CUPED 方差缩减、五类决策分支、Laya 降级路径、冲突覆盖逻辑、模拟可复现性。快思维测试用假客户端，不依赖真实服务。
+
+当前验证结果：`21 passed`。
+
+---
+
+## 注意事项
+
+- 对照组要**持续保留**，不要实验结束就撤掉，否则后续扩量失去基准。
+- 每次只改一个变量；多变量请用正交实验设计，本版只做单变量 A/B。
+- 聚合数据无法做 CUPED；若要启用，需要逐用户级的实验前协变量。
+- 统计显著只是因果证据的一部分，仍需确认随机分流与对照组独立性。
+- Laya 快判是概率信号，不是终审；`answer_confidence` 低于阈值时应视为低置信建议。

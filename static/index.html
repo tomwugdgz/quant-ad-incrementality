@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>量化广告与AI全流程数智化跟踪分析系统</title>
+<style>
+:root{
+  --bg:#f5f7fa; --card:#fff; --ink:#1f2937; --muted:#6b7280;
+  --line:#e5e7eb; --brand:#1d4ed8; --brand-light:#eff6ff;
+  --ok:#0f766e; --ok-bg:#ecfdf5; --warn:#b45309; --warn-bg:#fffbeb;
+  --bad:#b91c1c; --bad-bg:#fef2f2; --radius:10px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.6}
+header{background:#111827;color:#fff;padding:18px 28px}
+header h1{margin:0;font-size:19px;font-weight:650}
+header p{margin:4px 0 0;color:#9ca3af;font-size:12px}
+nav{display:flex;gap:4px;background:#fff;border-bottom:1px solid var(--line);padding:0 28px;overflow-x:auto}
+nav button{border:0;background:transparent;padding:14px 16px;cursor:pointer;color:var(--muted);font-size:14px;white-space:nowrap;border-bottom:2px solid transparent}
+nav button.active{color:var(--brand);border-bottom-color:var(--brand);font-weight:600}
+main{max-width:1180px;margin:0 auto;padding:24px 28px 60px}
+section{display:none}
+section.active{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin-bottom:18px}
+.card h2{margin:0 0 4px;font-size:16px}
+.card h3{margin:0 0 12px;font-size:14px}
+.sub{color:var(--muted);font-size:12px;margin:0 0 16px}
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:820px){.g2,.g3,.g4{grid-template-columns:1fr}}
+label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);font-size:14px;font-family:inherit}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--brand-light);border-color:var(--brand)}
+textarea{min-height:72px;resize:vertical}
+button.primary{background:var(--brand);color:#fff;border:0;border-radius:6px;padding:10px 18px;cursor:pointer;font-size:14px}
+button.primary:hover{background:#1e40af}
+button.ghost{background:#fff;border:1px solid var(--line);border-radius:6px;padding:8px 14px;cursor:pointer;color:var(--ink)}
+button.ghost:hover{border-color:var(--brand)}
+.row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.row>div{flex:1;min-width:130px}
+.row>.fixed{flex:0 0 auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:12px}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;background:#f3f4f6;color:#4b5563;font-size:11px;margin:2px 4px 2px 0}
+.metric{background:#f9fafb;border:1px solid var(--line);border-radius:8px;padding:14px}
+.metric .label{font-size:12px;color:var(--muted)}
+.metric .value{font-size:22px;font-weight:650;margin-top:4px}
+.metric .hint{font-size:11px;color:var(--muted);margin-top:2px}
+.bar-wrap{margin:14px 0}
+.bar-row{display:flex;align-items:center;gap:10px;margin:8px 0}
+.bar-row .name{width:70px;font-size:12px;color:var(--muted)}
+.bar-track{flex:1;background:#f3f4f6;border-radius:4px;height:22px;overflow:hidden}
+.bar-fill{height:100%;background:var(--brand);border-radius:4px;transition:width .3s}
+.bar-fill.ctrl{background:#9ca3af}
+.bar-row .val{width:90px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px}
+.verdict{border-radius:8px;padding:16px;margin:16px 0;border-left:4px solid}
+.verdict h3{margin:0 0 6px;font-size:16px}
+.verdict p{margin:4px 0}
+.verdict.SCALE{background:var(--ok-bg);border-color:var(--ok);color:var(--ok)}
+.verdict.STOP,.verdict.GUARDRAIL_BLOCK,.verdict.BLOCKED_CONTROL_LEAK{background:var(--bad-bg);border-color:var(--bad);color:var(--bad)}
+.verdict.ITERATE,.verdict.KEEP_RUNNING{background:var(--warn-bg);border-color:var(--warn);color:var(--warn)}
+ol,ul{margin:6px 0;padding-left:20px}
+li{margin:3px 0}
+.empty{color:var(--muted);text-align:center;padding:28px 0;font-size:13px}
+.notice{background:var(--brand-light);border:1px solid #bfdbfe;color:#1e3a8a;padding:12px 14px;border-radius:8px;font-size:13px;margin-bottom:16px}
+.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>量化广告系统与 AI 全流程数智化跟踪分析系统</h1>
+  <p>假设 → 小范围测试 → 真实增量 → 产能决策 → 失败档案 ｜ 本地运行，数据存 SQLite</p>
+</header>
+<nav>
+  <button class="active" data-tab="hypothesis">1 提出假设</button>
+  <button data-tab="design">2 样本量与测试设计</button>
+  <button data-tab="experiment">3 增量实验分析</button>
+  <button data-tab="decision">4 决策看板</button>
+  <button data-tab="archive">5 失败档案</button>
+  <button data-tab="fast">6 快思维 Laya 模拟</button>
+</nav>
+<main>
+
+<section id="hypothesis" class="active">
+  <div class="card">
+    <h2>提出假设</h2>
+    <p class="sub">一条假设只写一个变量。格式：因为【观察】，我们相信【改变】会让【人群】的【指标】提升【阈值】。</p>
+    <div class="grid g3">
+      <div><label>假设标题</label><input id="h-title" placeholder="价格敏感用户更在意赠品"></div>
+      <div><label>目标人群</label><input id="h-audience" placeholder="近90天浏览未购老客"></div>
+      <div><label>痛点</label><input id="h-pain" placeholder="加购后犹豫不下单"></div>
+      <div><label>卖点（单一变量）</label><input id="h-selling" placeholder="加赠小样+限时券"></div>
+      <div><label>预期结果</label><input id="h-expected" placeholder="转化率 0.8% → 1.1%"></div>
+      <div><label>负责人</label><input id="h-owner" placeholder="增长组"></div>
+    </div>
+    <div style="margin-top:14px"><button class="primary" id="h-submit">创建假设</button></div>
+  </div>
+  <div class="card">
+    <h3>假设清单</h3>
+    <div id="h-list"></div>
+  </div>
+</section>
+
+<section id="design">
+  <div class="card">
+    <h2>样本量与测试设计</h2>
+    <p class="sub">先算样本量再开跑。MDE 是你愿意检测的最小增量；基线越低，需要的样本越大。</p>
+    <div class="row">
+      <div><label>基线转化率</label><input id="s-base" value="0.008"></div>
+      <div><label>最小可检测效应 MDE</label><input id="s-mde" value="0.003"></div>
+      <div><label>类型</label><select id="s-type"><option value="absolute">绝对百分点</option><option value="relative">相对百分比</option></select></div>
+      <div><label>显著性水平 α</label><input id="s-alpha" value="0.05"></div>
+      <div><label>统计功效</label><input id="s-power" value="0.80"></div>
+      <div><label>实验组/对照组分配</label><input id="s-alloc" value="1"></div>
+      <div class="fixed"><button class="primary" id="s-submit">计算</button></div>
+    </div>
+    <div id="s-result"></div>
+  </div>
+  <div class="card">
+    <h3>建立实验</h3>
+    <div class="row">
+      <div><label>关联假设</label><select id="e-hyp"></select></div>
+      <div><label>实验名称</label><input id="e-name" placeholder="EXP-004 赠品文案A"></div>
+      <div><label>计划对照组样本</label><input id="e-nc" value="16412"></div>
+      <div><label>计划实验组样本</label><input id="e-nt" value="16412"></div>
+      <div><label>业务阈值（增量）</label><input id="e-th" value="0.003"></div>
+      <div><label>投放负责人</label><input id="e-campaign" placeholder="投放组-张"></div>
+      <div><label>对照组负责人（须独立）</label><input id="e-control" placeholder="实验平台-李"></div>
+      <div><label>护栏指标</label><input id="e-guard" value="退款率"></div>
+      <div><label>护栏是否恶化</label><select id="e-guard-bad"><option value="false">否</option><option value="true">是</option></select></div>
+      <div><label>周期（天）</label><input id="e-days" value="14"></div>
+      <div class="fixed"><button class="primary" id="e-submit">创建实验</button></div>
+    </div>
+    <p class="sub" style="margin-top:10px">对照组负责人必须与投放负责人不同，否则系统阻断扩量决策。</p>
+  </div>
+</section>
+
+<section id="experiment">
+  <div class="card">
+    <h2>增量实验分析</h2>
+    <p class="sub">增量 = 实验组转化率 − 对照组转化率。对照组不接触或低强度接触广告。</p>
+    <div class="row">
+      <div><label>选择实验</label><select id="a-exp"></select></div>
+      <div><label>对照组样本量</label><input id="a-nc" value="16500"></div>
+      <div><label>对照组转化数</label><input id="a-cc" value="132"></div>
+      <div><label>实验组样本量</label><input id="a-nt" value="16500"></div>
+      <div><label>实验组转化数</label><input id="a-ct" value="182"></div>
+      <div><label>α</label><input id="a-alpha" value="0.05"></div>
+      <div class="fixed"><button class="primary" id="a-submit">分析并决策</button></div>
+    </div>
+    <div id="a-result"></div>
+  </div>
+</section>
+
+<section id="decision">
+  <div class="card">
+    <h2>决策看板</h2>
+    <p class="sub">量产放在最后。不显著就停、改或换方向，并把失败写进档案。</p>
+    <div id="d-list"></div>
+  </div>
+</section>
+
+<section id="archive">
+  <div class="card">
+    <h2>失败档案</h2>
+    <p class="sub">记录测试内容、样本、周期、结果、终止原因与经验，让止损可复用。</p>
+    <div class="row">
+      <div style="flex:3"><label>搜索关键词</label><input id="f-q" placeholder="如：免邮 / 不显著 / 新客"></div>
+      <div class="fixed"><button class="ghost" id="f-search">搜索</button></div>
+    </div>
+    <div id="f-list" style="margin-top:16px"></div>
+  </div>
+  <div class="card">
+    <h3>新增失败记录</h3>
+    <div class="row">
+      <div><label>实验</label><select id="f-exp"></select></div>
+      <div><label>终止原因</label><input id="f-reason" placeholder="p>0.05，置信区间含0"></div>
+      <div><label>结果摘要</label><input id="f-summary" placeholder="0.80% vs 0.85%，+0.05pp"></div>
+      <div><label>可复用标签（逗号分隔）</label><input id="f-tags" placeholder="新客,免邮,不显著"></div>
+    </div>
+    <div style="margin-top:10px"><label>经验教训</label><textarea id="f-lessons" placeholder="下次只改权益表达，不同时改落地页"></textarea></div>
+    <div style="margin-top:12px"><button class="primary" id="f-submit">归档</button></div>
+  </div>
+</section>
+
+<section id="fast">
+  <div class="card">
+    <h2>快思维：Laya 秒级判断</h2>
+    <p class="sub">Laya 是非自回归 System 1 决策引擎，一次前向输出 choice / score / noul 与校准概率。硬规则（对照组独立、护栏、样本量、显著性、业务阈值）始终优先于快判。</p>
+    <div id="laya-status" class="notice">正在检测 Laya 服务...</div>
+    <div class="row">
+      <div><label>实验</label><select id="q-exp"></select></div>
+      <div><label>对照组样本</label><input id="q-nc" value="16500"></div>
+      <div><label>对照组转化</label><input id="q-cc" value="132"></div>
+      <div><label>实验组样本</label><input id="q-nt" value="16500"></div>
+      <div><label>实验组转化</label><input id="q-ct" value="182"></div>
+      <div class="fixed"><button class="primary" id="q-submit">秒级快判</button></div>
+    </div>
+    <div id="q-result"></div>
+  </div>
+  <div class="card">
+    <h3>数据模拟（Monte Carlo，seed=42 可复现）</h3>
+    <p class="sub">按真实增量重复抽样二项分布，统计各决策出现比例，判断结果是否稳定；再交给 Laya 快判是否进入样品与预售。</p>
+    <div class="row">
+      <div><label>基线转化率</label><input id="m-base" value="0.008"></div>
+      <div><label>真实增量</label><input id="m-lift" value="0.003"></div>
+      <div><label>对照组样本/组</label><input id="m-nc" value="16412"></div>
+      <div><label>实验组样本/组</label><input id="m-nt" value="16412"></div>
+      <div><label>模拟次数</label><input id="m-trials" value="200"></div>
+      <div><label>业务阈值</label><input id="m-th" value="0.003"></div>
+      <div class="fixed"><button class="primary" id="m-submit">运行模拟</button></div>
+    </div>
+    <div id="m-result"></div>
+  </div>
+</section>
+
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pp = (v) => (v * 100).toFixed(2);
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    method: opts.method || 'GET',
+    headers: {'Content-Type': 'application/json'},
+    body: opts.body ? JSON.stringify(opts.body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+  return data;
+}
+
+document.querySelectorAll('nav button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('section').forEach(s => s.classList.remove('active'));
+    btn.classList.add('active');
+    $('' + btn.dataset.tab).classList.add('active');
+  };
+});
+
+async function loadHypotheses() {
+  const rows = await api('/api/hypotheses');
+  $('h-list').innerHTML = rows.length ? '<table><thead><tr><th>ID</th><th>假设</th><th>人群</th><th>卖点</th><th>预期结果</th><th>标签</th></tr></thead><tbody>' +
+    rows.map(r => '<tr><td>' + r.id + '</td><td><b>' + esc(r.title) + '</b></td><td>' + esc(r.audience) + '</td><td>' + esc(r.selling_point) + '</td><td>' + esc(r.expected_result) + '</td><td>' + (r.tags || []).map(t => '<span class="tag">' + esc(t) + '</span>').join('') + '</td></tr>').join('') +
+    '</tbody></table>' : '<div class="empty">暂无假设，先创建一条。</div>';
+  const opts = rows.map(r => '<option value="' + r.id + '">' + r.id + ' - ' + esc(r.title) + '</option>').join('');
+  $('e-hyp').innerHTML = opts || '<option value="">请先创建假设</option>';
+}
+
+async function loadExperiments() {
+  const rows = await api('/api/experiments');
+  const opts = rows.map(r => '<option value="' + r.id + '">' + r.id + ' - ' + esc(r.name) + ' [' + esc(r.status) + ']</option>').join('');
+  $('a-exp').innerHTML = opts || '<option value="">请先创建实验</option>';
+  $('f-exp').innerHTML = opts;
+  $('q-exp').innerHTML = opts;
+  if (rows.length) {
+    const first = rows[0];
+    $('e-nc').value = first.planned_n_control;
+    $('e-nt').value = first.planned_n_treatment;
+  }
+}
+
+$('h-submit').onclick = async () => {
+  try {
+    await api('/api/hypotheses', {method: 'POST', body: {
+      title: $('h-title').value, audience: $('h-audience').value, pain_point: $('h-pain').value,
+      selling_point: $('h-selling').value, expected_result: $('h-expected').value,
+      owner: $('h-owner').value, tags: []
+    }});
+    ['h-title','h-audience','h-pain','h-selling','h-expected'].forEach(id => $(id).value = '');
+    await loadHypotheses();
+  } catch (e) { alert(e.message); }
+};
+
+$('s-submit').onclick = async () => {
+  try {
+    const d = await api('/api/sample-size', {method: 'POST', body: {
+      baseline_rate: parseFloat($('s-base').value), mde: parseFloat($('s-mde').value),
+      mde_type: $('s-type').value, alpha: parseFloat($('s-alpha').value),
+      power: parseFloat($('s-power').value), allocation: parseFloat($('s-alloc').value)
+    }});
+    $('e-nc').value = d.n_control;
+    $('e-nt').value = d.n_treatment;
+    $('s-result').innerHTML =
+      '<hr><div class="grid g4">' +
+      '<div class="metric"><div class="label">对照组样本</div><div class="value">' + d.n_control.toLocaleString() + '</div></div>' +
+      '<div class="metric"><div class="label">实验组样本</div><div class="value">' + d.n_treatment.toLocaleString() + '</div></div>' +
+      '<div class="metric"><div class="label">总样本</div><div class="value">' + d.n_total.toLocaleString() + '</div></div>' +
+      '<div class="metric"><div class="label">目标转化率</div><div class="value">' + pp(d.target_rate) + '%</div></div>' +
+      '</div><p class="sub" style="margin-top:12px">基线 ' + pp(d.baseline_rate) + '% → 目标 ' + pp(d.target_rate) + '%，绝对增量 ' + pp(d.mde_absolute) + ' pp，相对提升 ' + (d.mde_relative * 100).toFixed(1) + '%；α=' + d.alpha + '，功效=' + (d.power * 100).toFixed(0) + '%。</p>';
+  } catch (e) { alert(e.message); }
+};
+
+$('e-submit').onclick = async () => {
+  try {
+    await api('/api/experiments', {method: 'POST', body: {
+      hypothesis_id: parseInt($('e-hyp').value), name: $('e-name').value,
+      planned_n_control: parseInt($('e-nc').value), planned_n_treatment: parseInt($('e-nt').value),
+      business_threshold: parseFloat($('e-th').value), campaign_owner: $('e-campaign').value,
+      control_owner: $('e-control').value, guardrail_metric: $('e-guard').value,
+      guardrail_degraded: $('e-guard-bad').value === 'true',
+      primary_metric: '转化率', period_days: parseInt($('e-days').value), start_date: ''
+    }});
+    await loadExperiments();
+    alert('实验已创建');
+  } catch (e) { alert(e.message); }
+};
+
+function renderAnalysis(d) {
+  const s = d.statistics, dec = d.decision, ai = d.ai_interpretation;
+  const max = Math.max(s.p_control, s.p_treatment, 0.0001);
+  return '<hr>' +
+    '<div class="grid g4">' +
+      '<div class="metric"><div class="label">对照组转化率</div><div class="value">' + pp(s.p_control) + '%</div><div class="hint">n=' + s.n_control.toLocaleString() + '</div></div>' +
+      '<div class="metric"><div class="label">实验组转化率</div><div class="value">' + pp(s.p_treatment) + '%</div><div class="hint">n=' + s.n_treatment.toLocaleString() + '</div></div>' +
+      '<div class="metric"><div class="label">净增量</div><div class="value" style="color:' + (s.absolute_lift >= 0 ? 'var(--ok)' : 'var(--bad)') + '">' + pp(s.absolute_lift) + ' pp</div><div class="hint">相对 ' + (s.relative_lift * 100).toFixed(1) + '%</div></div>' +
+      '<div class="metric"><div class="label">p 值</div><div class="value">' + s.p_value.toFixed(4) + '</div><div class="hint">' + (s.significant ? '显著' : '不显著') + ' @ α=' + s.alpha + '</div></div>' +
+    '</div>' +
+    '<div class="bar-wrap"><div class="bar-row"><div class="name">对照组</div><div class="bar-track"><div class="bar-fill ctrl" style="width:' + (s.p_control / max * 100) + '%"></div></div><div class="val">' + pp(s.p_control) + '%</div></div>' +
+    '<div class="bar-row"><div class="name">实验组</div><div class="bar-track"><div class="bar-fill" style="width:' + (s.p_treatment / max * 100) + '%"></div></div><div class="val">' + pp(s.p_treatment) + '%</div></div></div>' +
+    '<table><tbody>' +
+    '<tr><th>z 统计量</th><td class="mono">' + s.z_statistic.toFixed(3) + '</td><th>95% 置信区间</th><td class="mono">[' + pp(s.ci_low) + ', ' + pp(s.ci_high) + '] pp</td></tr>' +
+    '<tr><th>实际功效</th><td class="mono">' + (s.achieved_power * 100).toFixed(1) + '%</td><th>结论强度</th><td>' + esc(dec.confidence) + '</td></tr>' +
+    '</tbody></table>' +
+    '<div class="verdict ' + dec.verdict + '"><h3>' + esc(dec.verdict_zh) + '</h3><p>' + esc(dec.reason) + '</p>' +
+    '<b>下一步动作</b><ol>' + dec.actions.map(a => '<li>' + esc(a) + '</li>').join('') + '</ol></div>' +
+    '<h3>AI 分析解读 <span class="tag">' + esc(ai.mode) + '</span></h3>' +
+    '<p>' + esc(ai.summary) + '</p>' +
+    '<b>证据</b><ul>' + ai.evidence.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' +
+    '<b>风险</b><ul>' + ai.risks.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' +
+    '<p class="sub">' + esc(ai.note) + '</p>';
+}
+
+$('a-submit').onclick = async () => {
+  try {
+    const id = parseInt($('a-exp').value);
+    if (!id) throw new Error('请先创建实验');
+    const d = await api('/api/experiments/' + id + '/analyze', {method: 'POST', body: {
+      n_control: parseInt($('a-nc').value), conv_control: parseInt($('a-cc').value),
+      n_treatment: parseInt($('a-nt').value), conv_treatment: parseInt($('a-ct').value),
+      alpha: parseFloat($('a-alpha').value)
+    }});
+    $('a-result').innerHTML = renderAnalysis(d);
+    await loadExperiments();
+    await loadDecisionBoard();
+  } catch (e) { alert(e.message); }
+};
+
+async function loadDecisionBoard() {
+  const rows = await api('/api/experiments');
+  const results = await api('/api/results');
+  if (!rows.length) { $('d-list').innerHTML = '<div class="empty">暂无实验</div>'; return; }
+  $('d-list').innerHTML = '<table><thead><tr><th>实验</th><th>状态</th><th>计划样本/组</th><th>投放负责人</th><th>对照负责人</th><th>最近决策</th><th>最近增量</th></tr></thead><tbody>' +
+    rows.map(r => {
+      const rs = results.filter(x => x.experiment_id === r.id);
+      const last = rs[0];
+      const v = last ? last.verdict : '-';
+      const color = v === 'SCALE' ? 'var(--ok)' : (v === 'STOP' || v === 'GUARDRAIL_BLOCK' || v === 'BLOCKED_CONTROL_LEAK') ? 'var(--bad)' : 'var(--warn)';
+      return '<tr><td><b>' + esc(r.name) + '</b></td><td>' + esc(r.status) + '</td><td>' + r.planned_n_control.toLocaleString() + '</td><td>' + esc(r.campaign_owner) + '</td><td>' + esc(r.control_owner) + '</td><td style="color:' + (last ? color : 'var(--muted)') + '">' + esc(v) + '</td><td>' + (last ? pp(last.absolute_lift) + ' pp' : '-') + '</td></tr>';
+    }).join('') + '</tbody></table>';
+}
+
+async function loadArchive(q) {
+  const rows = await api('/api/archive' + (q ? '?q=' + encodeURIComponent(q) : ''));
+  $('f-list').innerHTML = rows.length ? '<table><thead><tr><th>ID</th><th>实验</th><th>终止原因</th><th>结果</th><th>样本</th><th>周期</th><th>经验</th><th>标签</th></tr></thead><tbody>' +
+    rows.map(r => '<tr><td>' + r.id + '</td><td><b>' + esc(r.title) + '</b></td><td>' + esc(r.termination_reason) + '</td><td>' + esc(r.result_summary) + '</td><td>' + r.sample_size.toLocaleString() + '</td><td>' + esc(r.period) + '</td><td>' + esc(r.lessons) + '</td><td>' + (r.reusable_tags || []).map(t => '<span class="tag">' + esc(t) + '</span>').join('') + '</td></tr>').join('') +
+    '</tbody></table>' : '<div class="empty">' + (q ? '没有匹配的失败记录' : '暂无失败记录') + '</div>';
+}
+
+$('f-search').onclick = () => loadArchive($('f-q').value.trim());
+$('f-submit').onclick = async () => {
+  try {
+    await api('/api/archive', {method: 'POST', body: {
+      experiment_id: parseInt($('f-exp').value),
+      termination_reason: $('f-reason').value, result_summary: $('f-summary').value,
+      lessons: $('f-lessons').value,
+      reusable_tags: $('f-tags').value.split(/[,，]/).map(x => x.trim()).filter(Boolean)
+    }});
+    $('f-reason').value = ''; $('f-summary').value = ''; $('f-tags').value = ''; $('f-lessons').value = '';
+    await loadArchive(''); await loadExperiments(); await loadDecisionBoard();
+  } catch (e) { alert(e.message); }
+};
+
+const VMAP = {scale:'扩大投放与产能',iterate:'只改一个变量再测',stop:'停止并归档',hold:'继续收集样本',SCALE:'扩大投放与产能',ITERATE:'只改一个变量再测',STOP:'停止并归档',KEEP_RUNNING:'继续收集样本',GUARDRAIL_BLOCK:'护栏阻断',BLOCKED_CONTROL_LEAK:'对照组不独立'};
+
+function probBars(obj) {
+  const items = Object.entries(obj || {});
+  if (!items.length) return '<div class="empty">无概率数据</div>';
+  return items.map(([k, v]) => {
+    const pct = Number(v) * 100;
+    return '<div class="bar-row"><div class="name">' + esc(VMAP[k] || k) + '</div><div class="bar-track"><div class="bar-fill" style="width:' + pct.toFixed(1) + '%"></div></div><div class="val">' + pct.toFixed(1) + '%</div></div>';
+  }).join('');
+}
+
+async function loadLayaStatus() {
+  try {
+    const d = await api('/api/fast/status');
+    $('laya-status').innerHTML = d.available
+      ? 'Laya 已连接：' + esc(d.base_url) + d.endpoint + ' ｜ 模型 ' + esc(d.model) + ' ｜ 语言 ' + esc(d.lang) + ' ｜ 超时 ' + d.timeout_seconds + 's'
+      : 'Laya 未连接（' + esc(d.base_url) + '）。快判自动降级为硬规则，模拟统计仍可运行。自托管：pip install "laya[serve]" && laya-serve --port 8001';
+  } catch (e) { $('laya-status').textContent = '状态检测失败：' + esc(e.message); }
+}
+
+function renderFast(d) {
+  const sig = d.laya_signal, v = d.final_verdict;
+  let html = '<hr><div class="verdict ' + v + '"><h3>最终动作：' + esc(d.final_verdict_zh) + '</h3><p>' + esc(d.hard_rule.reason) + '</p></div>';
+  html += '<table><tbody><tr><th>Laya 状态</th><td>' + (d.laya_available ? '已连接' : '降级（硬规则）') + '</td><th>端到端耗时</th><td>' + (d.latency_ms == null ? '-' : d.latency_ms + ' ms') + '</td></tr>' +
+    '<tr><th>是否被覆盖</th><td>' + (d.overridden ? '是（硬规则优先）' : '否') + '</td><th>输入 token</th><td>' + (sig ? esc((sig.usage || {}).input_tokens || 0) : '-') + '</td></tr></tbody></table>';
+  html += '<p class="sub">' + esc(d.note) + '</p>';
+  if (sig) {
+    html += '<h3>Laya 快判信号 <span class="tag">answer_confidence 用于自动执行</span></h3>';
+    html += '<p>建议动作：<b>' + esc(VMAP[sig.capacity_action] || sig.capacity_action || '-') + '</b> ｜ 该答案概率 ' + (sig.capacity_answer_confidence == null ? '-' : (sig.capacity_answer_confidence * 100).toFixed(1) + '%') + ' ｜ 证据可信度评分 ' + (sig.confidence_score == null ? '-' : sig.confidence_score) + '</p>';
+    html += '<div class="bar-wrap">' + probBars(sig.capacity_probabilities) + '</div>';
+    html += '<p>进入付费预售概率：<b>' + (sig.worth_preorder_probability == null ? '-' : (sig.worth_preorder_probability * 100).toFixed(1) + '%') + '</b> ｜ checkpoint：' + esc((sig.routing || {}).model || sig.model || '-') + '</p>';
+  }
+  return html;
+}
+
+function renderSim(d) {
+  let html = '<hr><div class="grid g4">' +
+    '<div class="metric"><div class="label">模拟次数</div><div class="value">' + d.trials + '</div></div>' +
+    '<div class="metric"><div class="label">平均增量</div><div class="value">' + d.mean_lift_pp.toFixed(3) + ' pp</div><div class="hint">标准差 ' + d.std_lift_pp.toFixed(3) + '</div></div>' +
+    '<div class="metric"><div class="label">显著率</div><div class="value">' + (d.significant_rate * 100).toFixed(1) + '%</div></div>' +
+    '<div class="metric"><div class="label">平均 p 值</div><div class="value">' + d.mean_p_value + '</div></div></div>';
+  html += '<h3>决策分布</h3><div class="bar-wrap">' + probBars(Object.fromEntries(Object.entries(d.verdict_distribution).map(([k, v]) => [k, v / d.trials]))) + '</div>';
+  const l = d.laya;
+  html += '<h3>Laya 快判 <span class="tag">' + (l.laya_available ? 'laya-fast' : 'fallback') + '</span></h3>';
+  if (l.laya_available && l.signal) {
+    const s = l.signal;
+    html += '<p>进入样品与预售概率：<b>' + (s.worth_preorder_probability == null ? '-' : (s.worth_preorder_probability * 100).toFixed(1) + '%') + '</b> ｜ 该答案概率 ' + (s.worth_preorder_answer_confidence == null ? '-' : (s.worth_preorder_answer_confidence * 100).toFixed(1) + '%') + ' ｜ 误判风险评分 ' + (s.risk_score == null ? '-' : s.risk_score) + ' ｜ 耗时 ' + l.latency_ms + ' ms</p>';
+  }
+  html += '<p class="sub">' + esc(l.note) + '</p>';
+  return html;
+}
+
+$('q-submit').onclick = async () => {
+  try {
+    const d = await api('/api/fast/judge', {method: 'POST', body: {
+      experiment_id: parseInt($('q-exp').value),
+      n_control: parseInt($('q-nc').value), conv_control: parseInt($('q-cc').value),
+      n_treatment: parseInt($('q-nt').value), conv_treatment: parseInt($('q-ct').value),
+      alpha: 0.05
+    }});
+    $('q-result').innerHTML = renderFast(d);
+  } catch (e) { alert(e.message); }
+};
+
+$('m-submit').onclick = async () => {
+  try {
+    const d = await api('/api/fast/simulate', {method: 'POST', body: {
+      baseline_rate: parseFloat($('m-base').value), true_lift: parseFloat($('m-lift').value),
+      n_control: parseInt($('m-nc').value), n_treatment: parseInt($('m-nt').value),
+      trials: parseInt($('m-trials').value), business_threshold: parseFloat($('m-th').value),
+      alpha: 0.05, campaign_owner: '投放组-张', control_owner: '实验平台-李'
+    }});
+    $('m-result').innerHTML = renderSim(d);
+  } catch (e) { alert(e.message); }
+};
+
+(async function init() {
+  try {
+    await loadHypotheses();
+    await loadExperiments();
+    await loadDecisionBoard();
+    await loadArchive('');
+    await loadLayaStatus();
+  } catch (e) {
+    document.body.insertAdjacentHTML('afterbegin', '<div class="notice">初始化失败：' + esc(e.message) + '</div>');
+  }
+})();
+</script>
+</body>
+</html>
