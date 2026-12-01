@@ -204,3 +204,33 @@ class SimulationRequest(BaseModel):
     campaign_owner: str = "投放组-张"
     control_owner: str = "实验平台-李"
     guardrail_degraded: bool = False
+
+
+# ---------- 37% 最优停止决策 ----------
+class StoppingSessionCreate(BaseModel):
+    """创建一个候选库：n 个候选按随机顺序到达，只能选一次。"""
+
+    name: str = Field(..., min_length=1, description="候选库名称")
+    n: int = Field(..., ge=2, le=1000000, description="候选总数，至少 2")
+    metric_name: str = "转化率"
+
+
+class StoppingCandidateCreate(BaseModel):
+    """录入一个候选：数值必须可比较（如预估 ROI、增量、满意度分）。"""
+
+    value: float = Field(..., description="候选指标值")
+    label: str = ""
+
+
+class StoppingSimulateRequest(BaseModel):
+    n: int = Field(..., ge=2, le=100000)
+    trials: int = Field(10000, ge=1, le=200000)
+    seed: int = 42
+    k: Optional[int] = None
+
+
+class StoppingEvaluateRequest(BaseModel):
+    """给定已完成序列回测策略表现。"""
+
+    values: List[float] = Field(..., min_length=2)
+    k: Optional[int] = None

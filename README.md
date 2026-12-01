@@ -20,6 +20,7 @@
 - [需求本体论](#需求本体论)
 - [双端挖掘：客户调研 × 相关产品](#双端挖掘客户调研--相关产品)
 - [满意度混合预测：SSR × LLM × Laya](#满意度混合预测ssr--llm--laya)
+- [37% 最优停止决策](#37-最优停止决策)
 - [核心理念](#核心理念)
 - [系统架构](#系统架构)
 - [快速开始](#快速开始)
@@ -270,6 +271,48 @@ curl http://127.0.0.1:8000/api/satisfaction/predictions
 
 ---
 
+## 37% 最优停止决策
+
+广告主手上一批候选（创意、人群、报价方案）时，不必对每个候选都做完整 A/B 测试。本模块把秘书问题的最优停止策略做成系统决策能力：观察前 k≈n/e 个候选只记录、建基准，之后遇到第一个严格高于基准的候选立即输出 `DECIDE_NOW`。
+
+**与 A/B 五门禁的分工**（两者不可互相替代）：
+
+| 模块 | 回答的问题 | 输出 |
+|---|---|---|
+| 37% 最优停止 | 一批候选里该选哪一个去投产 | `OBSERVE_ONLY` / `SKIP` / `DECIDE_NOW` |
+| A/B + 五道门禁 | 这个改动是否带来真实增量、要不要扩量 | `SCALE` / `ITERATE` / `STOP` / 两种阻断 |
+
+**数学口径**（不夸大）：最优 k = argmax P(k)，P(k) = (k/n)·Σ_{j=k}^{n-1} 1/j。n→∞ 时 k/n→1/e≈36.8%，成功率→1/e≈36.8%。有限 n 的成功率从上方收敛：n=20 时 k=7、P=38.42%；n=1000 时 k=368、P=36.82%。
+
+**诚实边界**：1/e 是「候选随机顺序、只能选一次、不可回头、单一可比指标」下的最优，不是普适最优；约 63.2% 概率拿不到全局最优，这是理论上限，不是程序缺陷。`DECIDE_NOW` 表示「从候选里选一个」，不等于该候选有真实增量——高风险决策仍需 A/B 验证。
+
+**持久化**：`stopping_sessions`（n/k/指标）→ `stopping_candidates`（候选与观察期基准）→ `stopping_decisions`（决策记录；规则只允许一次 `DECIDE_NOW`，之后一律 `SKIP_AFTER_DECISION`）。
+
+```bash
+# 理论方案
+curl 'http://127.0.0.1:8000/api/stopping/plan?n=20'
+
+# 创建候选库（n=6 → k=2）
+curl -X POST http://127.0.0.1:8000/api/stopping/sessions \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Q4创意候选","n":6,"metric_name":"预估ROI"}'
+
+# 录入候选：前两个 OBSERVE_ONLY，0.9 触发 DECIDE_NOW
+curl -X POST http://127.0.0.1:8000/api/stopping/sessions/1/candidates \
+  -H 'Content-Type: application/json' \
+  -d '{"value":0.9,"label":"创意K"}'
+
+# 查看基准与决策记录
+curl http://127.0.0.1:8000/api/stopping/sessions/1
+
+# Monte Carlo 验证 1/e
+curl -X POST http://127.0.0.1:8000/api/stopping/simulate \
+  -H 'Content-Type: application/json' \
+  -d '{"n":20,"trials":10000,"seed":42}'
+```
+
+前端 Tab 10 提供完整交互面板：创建候选库、逐个录入候选、实时显示基准与决策、状态表、1/e 模拟与序列回测。
+
 ## 核心理念
 
 1. **增量优先于归因**：平台归因记录参与者，增量实验测量反事实。决策只认后者。
@@ -497,6 +540,11 @@ curl -X POST http://127.0.0.1:8000/api/ssr/rate \
 curl -X POST http://127.0.0.1:8000/api/satisfaction/predict \
   -H 'Content-Type: application/json' \
   -d '{"product_name":"加长版雨衣","reviews":["特别好","还行","差得远"],"use_llm":false}'
+
+# 9) 37% 最优停止：创建 6 个候选的候选库（k=2）
+curl -X POST http://127.0.0.1:8000/api/stopping/sessions \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Q4创意候选","n":6}'
 ```
 
 ### 步骤与代码映射
@@ -514,6 +562,7 @@ curl -X POST http://127.0.0.1:8000/api/satisfaction/predict \
 | 需求本体 | Tab 7 | `demand_ontology.py`：证据分级 + 状态机 + 假设草稿 |
 | 双端挖掘 | Tab 8 | `dual_mining.py`：调研 × 产品 → 机会分 |
 | 满意度混合预测 | Tab 9 | `ssr_engine.py` + `hybrid_predictor.py`：LLM → SSR → Laya → 融合 |
+| 37% 最优停止决策 | Tab 10 | `optimal_stopping_engine.py`：1/e 观察期基准 + 超基准即决策 |
 
 ---
 

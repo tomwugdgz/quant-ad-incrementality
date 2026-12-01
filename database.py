@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 from config import DB_PATH
+import optimal_stopping_engine as stopping
 
 
 def _now() -> str:
@@ -140,6 +141,34 @@ def init_db() -> None:
                 fused_action TEXT,
                 conflict INTEGER DEFAULT 0,
                 payload TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS stopping_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                n INTEGER NOT NULL,
+                k INTEGER NOT NULL,
+                metric_name TEXT DEFAULT '转化率',
+                status TEXT DEFAULT 'RUNNING',
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS stopping_candidates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                seq INTEGER NOT NULL,
+                value REAL NOT NULL,
+                label TEXT DEFAULT '',
+                phase TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(session_id, seq)
+            );
+            CREATE TABLE IF NOT EXISTS stopping_decisions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                candidate_seq INTEGER NOT NULL,
+                value REAL NOT NULL,
+                baseline REAL NOT NULL,
+                action TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
             """
@@ -619,3 +648,134 @@ def list_predictions(demand_id: Optional[int] = None) -> List[Dict]:
             d["result"] = {}
         out.append(d)
     return out
+
+
+# ---------- 37% 最优停止决策 ----------
+def create_stopping_session(data: Dict, k: int) -> int:
+    """创建一个候选库会话，k 由 1/e 理论按候选总数 n 算出。"""
+    with _conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO stopping_sessions
+               (name, n, k, metric_name, status, created_at)
+               VALUES (?,?,?,?,?,?)""",
+            (
+                data["name"], data["n"], k,
+                data.get("metric_name", "转化率"), "RUNNING",
+                data.get("created_at", _now()),
+            ),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def list_stopping_sessions() -> List[Dict]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM stopping_sessions ORDER BY id DESC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_stopping_session(session_id: int) -> Optional[Dict]:
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM stopping_sessions WHERE id=?", (session_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def add_stopping_candidate(session_id: int, value: float, label: str = "") -> Dict:
+    """录入一个候选并给出决策动作。
+
+    观察期（seq <= k）：只记录，建立基准，返回 OBSERVE_ONLY。
+    决策期（seq > k）：候选值严格高于观察期基准即 DECIDE_NOW，否则 SKIP。
+    规则只允许一次决策：已有 DECIDE_NOW 后，后续一律 SKIP_AFTER_DECISION。
+    """
+    with _conn() as conn:
+        sess = conn.execute(
+            "SELECT * FROM stopping_sessions WHERE id=?", (session_id,)
+        ).fetchone()
+        if not sess:
+            raise ValueError("会话不存在")
+        n, k = sess["n"], sess["k"]
+        decided = conn.execute(
+            """SELECT 1 FROM stopping_decisions
+               WHERE session_id=? AND action='DECIDE_NOW' LIMIT 1""",
+            (session_id,),
+        ).fetchone() is not None
+        seq = conn.execute(
+            "SELECT COALESCE(MAX(seq),0)+1 FROM stopping_candidates WHERE session_id=?",
+            (session_id,),
+        ).fetchone()[0]
+        phase = "observe" if seq <= k else "decide"
+        name = label or f"候选{seq}"
+        conn.execute(
+            """INSERT INTO stopping_candidates
+               (session_id, seq, value, label, phase, created_at)
+               VALUES (?,?,?,?,?,?)""",
+            (session_id, seq, value, name, phase, _now()),
+        )
+        baseline_row = conn.execute(
+            """SELECT MAX(value) FROM stopping_candidates
+               WHERE session_id=? AND phase='observe'""",
+            (session_id,),
+        ).fetchone()[0]
+        baseline = float(baseline_row) if baseline_row is not None else None
+        action_info = stopping.decide_action(value, baseline, phase, decided)
+        if action_info["action"] == "DECIDE_NOW":
+            conn.execute(
+                """INSERT INTO stopping_decisions
+                   (session_id, candidate_seq, value, baseline, action, created_at)
+                   VALUES (?,?,?,?,?,?)""",
+                (session_id, seq, value, baseline, "DECIDE_NOW", _now()),
+            )
+        conn.commit()
+    return {
+        "session_id": session_id, "seq": seq, "n": n, "k": k,
+        "value": value, "label": name, "phase": phase,
+        "baseline": round(baseline, 6) if baseline is not None else None,
+        "already_decided": decided,
+        **action_info,
+    }
+
+
+def get_stopping_status(session_id: int) -> Optional[Dict]:
+    """会话全景：基准、阶段、候选清单、决策记录。"""
+    with _conn() as conn:
+        sess = conn.execute(
+            "SELECT * FROM stopping_sessions WHERE id=?", (session_id,)
+        ).fetchone()
+        if not sess:
+            return None
+        candidates = conn.execute(
+            "SELECT * FROM stopping_candidates WHERE session_id=? ORDER BY seq",
+            (session_id,),
+        ).fetchall()
+        decisions = conn.execute(
+            "SELECT * FROM stopping_decisions WHERE session_id=? ORDER BY id",
+            (session_id,),
+        ).fetchall()
+    observe_values = [c["value"] for c in candidates if c["phase"] == "observe"]
+    baseline = max(observe_values) if observe_values else None
+    return {
+        "session_id": session_id,
+        "name": sess["name"],
+        "n": sess["n"], "k": sess["k"],
+        "metric_name": sess["metric_name"],
+        "status": sess["status"],
+        "observe_ratio": round(sess["k"] / sess["n"], 4),
+        "recorded": len(candidates),
+        "observe_recorded": len(observe_values),
+        "baseline": round(baseline, 6) if baseline is not None else None,
+        "phase": "observe" if len(candidates) <= sess["k"] else "decide",
+        "candidates": [dict(c) for c in candidates],
+        "decisions": [dict(d) for d in decisions],
+    }
+
+
+def update_stopping_session_status(session_id: int, status: str) -> None:
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE stopping_sessions SET status=? WHERE id=?", (status, session_id)
+        )
+        conn.commit()

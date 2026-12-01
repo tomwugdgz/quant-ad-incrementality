@@ -86,6 +86,7 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
   <button data-tab="ontology">7 需求本体</button>
   <button data-tab="mining">8 双端挖掘</button>
   <button data-tab="satisfaction">9 满意度混合预测</button>
+  <button data-tab="stopping">10 37%最优停止决策</button>
 </nav>
 <main>
 
@@ -357,6 +358,55 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
     <h3>预测历史</h3>
     <div class="fixed" style="margin-bottom:12px"><button class="ghost" id="sat-refresh">刷新历史</button></div>
     <div id="sat-history"></div>
+  </div>
+</section>
+
+<section id="stopping">
+  <div class="card">
+    <h2>37% 最优停止决策：从候选里快速选一个</h2>
+    <p class="sub">观察前 k≈n/e 个候选只建基准、不做选择；从第 k+1 个起，遇到第一个严格高于基准的候选立即拍板（DECIDE_NOW）。它让广告主不必对每个候选都做完整 A/B 测试——但<b>不替代</b> A/B 对真实增量的因果验证。</p>
+    <p class="sub">纪律：候选按随机顺序到达、指标可比较、只能选一次。约 63.2% 概率拿不到全局最优，这是 1/e 的理论上限，不是程序缺陷。</p>
+  </div>
+  <div class="card">
+    <h3>① 创建候选库</h3>
+    <div class="row">
+      <div><label>候选库名称</label><input id="sp-name" placeholder="如：Q4 创意候选"></div>
+      <div><label>候选总数 n</label><input id="sp-n" type="number" value="20" min="2"></div>
+      <div><label>指标名</label><input id="sp-metric" value="预估ROI"></div>
+      <div class="fixed"><button class="primary" id="sp-create">创建候选库</button></div>
+    </div>
+    <div id="sp-plan" style="margin-top:12px"></div>
+  </div>
+  <div class="card">
+    <h3>② 录入候选（系统自动判定）</h3>
+    <div class="row">
+      <div><label>当前候选库</label><select id="sp-session"></select></div>
+      <div><label>候选值</label><input id="sp-value" type="number" step="any" placeholder="如 0.012"></div>
+      <div><label>标签</label><input id="sp-label" placeholder="创意A"></div>
+      <div class="fixed"><button class="primary" id="sp-add">录入候选</button></div>
+    </div>
+    <div id="sp-decision" style="margin-top:12px"></div>
+  </div>
+  <div class="card">
+    <h3>③ 候选库状态</h3>
+    <div class="fixed" style="margin-bottom:12px"><button class="ghost" id="sp-refresh">刷新状态</button></div>
+    <div id="sp-status"></div>
+  </div>
+  <div class="card">
+    <h3>④ 验证 1/e 理论</h3>
+    <div class="row">
+      <div><label>候选总数 n</label><input id="sp-sim-n" type="number" value="20"></div>
+      <div><label>模拟次数</label><input id="sp-sim-trials" type="number" value="10000"></div>
+      <div><label>随机种子</label><input id="sp-sim-seed" type="number" value="42"></div>
+      <div class="fixed"><button class="primary" id="sp-sim">运行模拟</button></div>
+    </div>
+    <div id="sp-sim-result" style="margin-top:12px"></div>
+    <h3 style="margin-top:18px">序列回测</h3>
+    <div class="row">
+      <div><label>候选值序列（JSON 数组）</label><input id="sp-eval-values" value="[1,3,2,5,4]"></div>
+      <div class="fixed"><button class="ghost" id="sp-eval">回测</button></div>
+    </div>
+    <div id="sp-eval-result" style="margin-top:12px"></div>
   </div>
 </section>
 
@@ -856,6 +906,98 @@ async function loadPredictions() {
 }
 $('sat-refresh').onclick = () => loadPredictions();
 
+// ---------- 37% 最优停止决策 ----------
+async function loadStoppingSessions() {
+  try {
+    const rows = await api('/api/stopping/sessions');
+    const sel = $('sp-session');
+    const prev = sel.value;
+    sel.innerHTML = rows.length
+      ? rows.map(s => '<option value="' + s.id + '">#' + s.id + ' ' + esc(s.name) +
+          ' (n=' + s.n + ', k=' + s.k + ')</option>').join('')
+      : '<option value="">暂无候选库</option>';
+    if (prev && rows.some(s => String(s.id) === prev)) sel.value = prev;
+    await refreshStoppingStatus();
+  } catch (e) { $('sp-status').textContent = e.message; }
+}
+
+async function refreshStoppingStatus() {
+  const id = $('sp-session').value;
+  if (!id) { $('sp-status').innerHTML = '<div class="empty">请先创建候选库。</div>'; return; }
+  try {
+    const st = await api('/api/stopping/sessions/' + id);
+    let h = '<div class="row" style="font-size:13px">' +
+      '<div>阶段：<b>' + (st.phase === 'observe' ? '观察期' : '决策期') + '</b></div>' +
+      '<div>已录入：<b>' + st.recorded + '/' + st.n + '</b></div>' +
+      '<div>观察期：<b>' + st.observe_recorded + '/' + st.k + '</b></div>' +
+      '<div>基准：<b>' + (st.baseline == null ? '—' : st.baseline) + '</b></div></div>';
+    h += '<table style="margin-top:12px"><thead><tr><th>序号</th><th>标签</th><th>值</th><th>阶段</th></tr></thead><tbody>' +
+      st.candidates.map(c => '<tr><td>' + c.seq + '</td><td>' + esc(c.label) + '</td><td>' + c.value +
+        '</td><td>' + (c.phase === 'observe' ? '观察' : '决策') + '</td></tr>').join('') +
+      '</tbody></table>';
+    h += st.decisions.length
+      ? '<p class="sub" style="margin-top:12px">决策记录：</p>' + st.decisions.map(d =>
+          '<div class="notice" style="margin-bottom:6px">候选 #' + d.candidate_seq +
+          '：值 ' + d.value + ' > 基准 ' + d.baseline + ' → <b>' + esc(d.action) + '</b></div>').join('')
+      : '<p class="sub" style="margin-top:12px">尚无决策。</p>';
+    $('sp-status').innerHTML = h;
+  } catch (e) { $('sp-status').textContent = e.message; }
+}
+
+$('sp-create').onclick = async () => {
+  try {
+    const p = await api('/api/stopping/plan?n=' + encodeURIComponent($('sp-n').value));
+    const r = await api('/api/stopping/sessions', {method: 'POST', body: {
+      name: $('sp-name').value || '未命名候选库', n: p.n,
+      metric_name: $('sp-metric').value || '指标'}});
+    $('sp-plan').innerHTML = '<div class="notice">已创建 #' + r.id + '：观察前 <b>' + r.k +
+      '</b> 个（' + (r.plan.observe_ratio * 100).toFixed(1) + '% ≈ 1/e），理论选中全局最优概率 <b>' +
+      esc(r.plan.success_probability_zh) + '</b>。' + esc(r.plan.caveats[1]) + '</div>';
+    await loadStoppingSessions();
+    $('sp-session').value = String(r.id);
+    await refreshStoppingStatus();
+  } catch (e) { $('sp-plan').textContent = e.message; }
+};
+
+$('sp-add').onclick = async () => {
+  const id = $('sp-session').value;
+  if (!id) { $('sp-decision').innerHTML = '<div class="notice">请先创建并选择候选库。</div>'; return; }
+  try {
+    const d = await api('/api/stopping/sessions/' + id + '/candidates', {method: 'POST', body: {
+      value: parseFloat($('sp-value').value), label: $('sp-label').value}});
+    const cls = d.action === 'DECIDE_NOW' ? 'var(--ok)'
+      : (d.action.indexOf('SKIP') === 0 ? 'var(--warn)' : 'var(--muted)');
+    $('sp-decision').innerHTML = '<div class="notice" style="border-color:' + cls + ';color:' + cls + '">' +
+      '<b>' + esc(d.action) + '</b> ｜ 候选 #' + d.seq + '（' + esc(d.label) + '）值 ' + d.value +
+      ' ｜ 基准 ' + d.baseline + ' ｜ ' + esc(d.reason) + '</div>';
+    await refreshStoppingStatus();
+  } catch (e) { $('sp-decision').textContent = e.message; }
+};
+
+$('sp-refresh').onclick = () => refreshStoppingStatus();
+
+$('sp-sim').onclick = async () => {
+  try {
+    const d = await api('/api/stopping/simulate', {method: 'POST', body: {
+      n: parseInt($('sp-sim-n').value), trials: parseInt($('sp-sim-trials').value),
+      seed: parseInt($('sp-sim-seed').value)}});
+    $('sp-sim-result').innerHTML = '<div class="notice">经验成功率 <b>' +
+      (d.empirical_success_rate * 100).toFixed(2) + '%</b> ｜ 理论 <b>' +
+      (d.theoretical_success_rate * 100).toFixed(2) + '%</b> ｜ 绝对误差 ' +
+      (d.abs_diff * 100).toFixed(2) + 'pp（' + d.trials + ' 次，seed=' + d.seed + '）</div>';
+  } catch (e) { $('sp-sim-result').textContent = e.message; }
+};
+
+$('sp-eval').onclick = async () => {
+  try {
+    const d = await api('/api/stopping/evaluate', {method: 'POST', body: {
+      values: JSON.parse($('sp-eval-values').value)}});
+    $('sp-eval-result').innerHTML = '<div class="notice">选中 #' + (d.chosen_index + 1) +
+      '，值 <b>' + d.chosen_value + '</b>，全局最优 ' + d.global_best + ' → ' +
+      (d.is_global_best ? '选中了全局最优' : '未选中全局最优') + '。' + esc(d.caveat) + '</div>';
+  } catch (e) { $('sp-eval-result').textContent = e.message; }
+};
+
 (async function init() {
   try {
     await loadHypotheses();
@@ -869,6 +1011,7 @@ $('sat-refresh').onclick = () => loadPredictions();
     await loadOpportunities();
     await loadSatisfactionStatus();
     await loadPredictions();
+    await loadStoppingSessions();
   } catch (e) {
     document.body.insertAdjacentHTML('afterbegin', '<div class="notice">初始化失败：' + esc(e.message) + '</div>');
   }

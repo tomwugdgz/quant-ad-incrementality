@@ -18,6 +18,7 @@ from decision_engine import decide
 import demand_ontology
 import dual_mining
 import hybrid_predictor
+import optimal_stopping_engine as stopping
 import ssr_engine
 from fast_decision import quick_decide, simulate
 from laya_client import get_client
@@ -36,6 +37,10 @@ from models import (
     SatisfactionPredictRequest,
     SimulationRequest,
     SSRRateRequest,
+    StoppingCandidateCreate,
+    StoppingEvaluateRequest,
+    StoppingSessionCreate,
+    StoppingSimulateRequest,
     SurveyBatchCreate,
 )
 from statistics_engine import calculate_sample_size, two_proportion_z_test
@@ -423,6 +428,67 @@ def api_fast_simulate(req: SimulationRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+# ---------- 37% 最优停止决策：从候选里快速选一个，不必反复做测试 ----------
+@app.get("/api/stopping/plan")
+def api_stopping_plan(n: int):
+    """给定候选总数 n，返回理论最优观察数 k、成功率与诚实边界。"""
+    try:
+        return stopping.plan(n)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.post("/api/stopping/sessions")
+def api_create_stopping_session(req: StoppingSessionCreate):
+    p = stopping.plan(req.n)
+    sid = db.create_stopping_session(req.model_dump(), p["k_observe"])
+    return {
+        "id": sid, **req.model_dump(), "k": p["k_observe"],
+        "plan": p, "status": "RUNNING", "created_at": "",
+    }
+
+
+@app.get("/api/stopping/sessions")
+def api_list_stopping_sessions():
+    return db.list_stopping_sessions()
+
+
+@app.get("/api/stopping/sessions/{session_id}")
+def api_stopping_status(session_id: int):
+    status = db.get_stopping_status(session_id)
+    if not status:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    return status
+
+
+@app.post("/api/stopping/sessions/{session_id}/candidates")
+def api_add_stopping_candidate(session_id: int, req: StoppingCandidateCreate):
+    """录入候选并给出决策动作：OBSERVE_ONLY / SKIP / DECIDE_NOW / SKIP_AFTER_DECISION。"""
+    try:
+        return db.add_stopping_candidate(session_id, req.value, req.label)
+    except ValueError as exc:
+        code = 404 if "会话不存在" in str(exc) else 422
+        raise HTTPException(status_code=code, detail=str(exc))
+
+
+@app.post("/api/stopping/simulate")
+def api_stopping_simulate(req: StoppingSimulateRequest):
+    try:
+        return stopping.simulate(req.n, req.trials, req.seed, req.k)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.post("/api/stopping/evaluate")
+def api_stopping_evaluate(req: StoppingEvaluateRequest):
+    try:
+        result = stopping.select_by_rule(req.values, req.k)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    result["caveat"] = "回测仅验证策略在此序列上的表现，不代表普适有效性"
+    return result
 
 
 # ---------- 示例数据 ----------
