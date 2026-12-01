@@ -17,6 +17,8 @@ from config import BASE_DIR
 from decision_engine import decide
 import demand_ontology
 import dual_mining
+import hybrid_predictor
+import ssr_engine
 from fast_decision import quick_decide, simulate
 from laya_client import get_client
 from models import (
@@ -31,7 +33,9 @@ from models import (
     HypothesisCreate,
     ProductCreate,
     SampleSizeRequest,
+    SatisfactionPredictRequest,
     SimulationRequest,
+    SSRRateRequest,
     SurveyBatchCreate,
 )
 from statistics_engine import calculate_sample_size, two_proportion_z_test
@@ -159,6 +163,80 @@ def api_opportunities():
         out.append(dual_mining.mine_opportunity(snap, products, survey_summary))
     out.sort(key=lambda x: -x["opportunity_score"])
     return out
+
+
+# ---------- SSR 满意度与 LLM + Laya 混合预测 ----------
+@app.post("/api/ssr/rate")
+def api_ssr_rate(req: SSRRateRequest):
+    """SSR 评分：文本 → 5 点李克特 PMF + 满意度摘要。不调用任何外部模型。"""
+    try:
+        result = ssr_engine.rate_responses(
+            req.texts, req.reference_set_id, req.temperature, req.epsilon
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"pmf_detail": result, "summary": ssr_engine.summarize(result)}
+
+
+@app.get("/api/ssr/reference")
+def api_ssr_reference():
+    return {
+        "sets": ssr_engine.LIKERT_REFERENCE_SETS,
+        "points": ssr_engine.LIKERT_POINTS,
+        "source": "https://github.com/pymc-labs/semantic-similarity-rating (MIT)",
+    }
+
+
+@app.get("/api/satisfaction/status")
+def api_satisfaction_status():
+    from config import AI_API_KEY, AI_BASE_URL, AI_MODEL, LAYA_BASE_URL
+    try:
+        embedding_mode = ssr_engine.encode_texts(["测试"])[1]
+    except Exception:
+        embedding_mode = "error"
+    return {
+        "llm_configured": bool(AI_API_KEY),
+        "llm_model": AI_MODEL,
+        "llm_base_url": AI_BASE_URL,
+        "laya_available": get_client().health(),
+        "laya_base_url": LAYA_BASE_URL,
+        "embedding_mode": embedding_mode,
+    }
+
+
+@app.post("/api/satisfaction/predict")
+def api_satisfaction_predict(req: SatisfactionPredictRequest):
+    demand = None
+    if req.demand_id is not None:
+        if not db.get_demand(req.demand_id):
+            raise HTTPException(status_code=404, detail="需求不存在")
+        snap = db.refresh_demand_status(req.demand_id)
+        demand = {**snap["demand"], "credibility": snap["credibility"], "status": snap["status"]}
+    products = db.list_related_products(req.demand_id) if req.demand_id else []
+    product = next((p for p in products if p["name"] == req.product_name), {})
+    product = {**product, "name": req.product_name}
+
+    result = hybrid_predictor.hybrid_predict(
+        demand or {"title": "", "crowd": "", "situation": "", "status": "", "credibility": None},
+        product,
+        reviews=req.reviews,
+        n_synthetic=req.n_synthetic,
+        persona=req.persona,
+        temperature=req.temperature,
+        epsilon=req.epsilon,
+        use_llm=req.use_llm,
+        use_laya=req.use_laya,
+    )
+    result["demand_id"] = req.demand_id
+    result["product_name"] = req.product_name
+    if req.save:
+        result["id"] = db.save_prediction(result)
+    return result
+
+
+@app.get("/api/satisfaction/predictions")
+def api_list_predictions(demand_id: Optional[int] = None):
+    return db.list_predictions(demand_id)
 
 
 @app.get("/api/demands/{demand_id}/draft")

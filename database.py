@@ -128,6 +128,20 @@ def init_db() -> None:
                 covered_motivations TEXT DEFAULT '[]',
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS satisfaction_predictions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                demand_id INTEGER,
+                product_name TEXT DEFAULT '',
+                source TEXT DEFAULT '',
+                n_reviews INTEGER DEFAULT 0,
+                mean_score REAL,
+                top2box REAL,
+                confidence REAL,
+                fused_action TEXT,
+                conflict INTEGER DEFAULT 0,
+                payload TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """
         )
         # 老库迁移：hypotheses 增加 demand_id 列（幂等）
@@ -559,3 +573,49 @@ def link_hypothesis_demand(hypothesis_id: int, demand_id: int) -> None:
         conn.execute("UPDATE hypotheses SET demand_id=? WHERE id=?",
                      (demand_id, hypothesis_id))
         conn.commit()
+
+
+# ---------- SSR 满意度混合预测 ----------
+def save_prediction(data: Dict) -> int:
+    """预测结果单独存档；合成评价永不回写需求可信度，避免污染真实证据。"""
+    ssr = data.get("ssr") or {}
+    fused = data.get("fused") or {}
+    with _conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO satisfaction_predictions
+               (demand_id, product_name, source, n_reviews, mean_score, top2box,
+                confidence, fused_action, conflict, payload, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                data.get("demand_id"), data.get("product_name", ""), data.get("source", ""),
+                int(ssr.get("n", 0)), ssr.get("mean_score"), ssr.get("top2box"),
+                fused.get("confidence"), fused.get("action"),
+                1 if fused.get("conflict") else 0,
+                json.dumps(data, ensure_ascii=False), data.get("created_at", _now()),
+            ),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def list_predictions(demand_id: Optional[int] = None) -> List[Dict]:
+    with _conn() as conn:
+        if demand_id is None:
+            rows = conn.execute(
+                "SELECT * FROM satisfaction_predictions ORDER BY id DESC"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM satisfaction_predictions WHERE demand_id=? ORDER BY id DESC",
+                (demand_id,),
+            ).fetchall()
+    out = []
+    for row in rows:
+        d = dict(row)
+        d["conflict"] = bool(d["conflict"])
+        try:
+            d["result"] = json.loads(d.pop("payload") or "{}")
+        except (ValueError, TypeError):
+            d["result"] = {}
+        out.append(d)
+    return out

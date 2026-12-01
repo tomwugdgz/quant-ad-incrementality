@@ -1,6 +1,6 @@
 # 量化广告系统与 AI 全流程数智化跟踪分析系统
 
-> **English keywords**: demand ontology · dual-side mining (survey × product gap) · customer research data analysis · competitor product inventory · ad incrementality testing system · A/B test sample size calculator · two-proportion z-test · holdout control group · capacity decision engine · Laya System 1 fast inference · Monte Carlo simulation · AI commercialization
+> **English keywords**: semantic similarity rating (SSR) · Likert scale probability distribution · synthetic consumer purchase intent · LLM generated customer reviews · satisfaction prediction · hybrid LLM + Laya System 1 decision · demand ontology · dual-side mining (survey × product gap) · customer research data analysis · competitor product inventory · ad incrementality testing system · A/B test sample size calculator · two-proportion z-test · holdout control group · capacity decision engine · Monte Carlo simulation · AI commercialization
 >
 > 把「需求本体 → 双端挖掘 → 提出假设 → 小范围测试 → 测量真实增量 → 按结果分配产能 → 失败档案」固化成一套可本地运行的闭环系统。
 >
@@ -19,6 +19,7 @@
 - [为什么写这个程序](#为什么写这个程序)
 - [需求本体论](#需求本体论)
 - [双端挖掘：客户调研 × 相关产品](#双端挖掘客户调研--相关产品)
+- [满意度混合预测：SSR × LLM × Laya](#满意度混合预测ssr--llm--laya)
 - [核心理念](#核心理念)
 - [系统架构](#系统架构)
 - [快速开始](#快速开始)
@@ -190,6 +191,84 @@ curl http://127.0.0.1:8000/api/opportunities
 
 ---
 
+## 满意度混合预测：SSR × LLM × Laya
+
+算法来源：[pymc-labs/semantic-similarity-rating](https://github.com/pymc-labs/semantic-similarity-rating)（MIT License），论文 *Measuring Synthetic Consumer Purchase Intent Using Embeddings-Similarity Ratings*（Maier, Aslak, Fiaschi, Pappas, Wiecki, 2025）。本地按原仓库 `compute.py` 逐行对齐核心公式，不直接安装原包——原包依赖 `sentence-transformers` 与数百 MB 模型下载，离线环境不可跑。
+
+### 为什么需要它
+
+双端挖掘回答「该不该做这个产品」，但还缺一层：**消费者看到候选产品后，满意度与评价会落在什么分布上**。SSR 把一段文本评价转成 5 点李克特的**概率分布**，而不是硬贴一个星级——「还行，但外观太丑」本就同时带有 3 分和 4 分的成分，单一数字会丢掉这种不确定性。
+
+### 算法公式（与原仓库一致）
+
+| 步骤 | 公式 | 说明 |
+|---|---|---|
+| 相似度 | γ(r, ℓ) = (1 + cos(r, ℓ)) / 2 | 评价嵌入与 5 个参考句嵌入的余弦相似度映射到 [0,1] |
+| PMF | p_i = (γ_i − min γ + ε·δ_{i,argmin}) / (Σγ − n·min γ + ε) | 减去行内最小相似度后归一化；ε 平滑零概率 |
+| 温度 | p'_i = p_i^(1/T) / Σ_j p_j^(1/T) | T=0 退化为 one-hot，T 越大越平滑 |
+| 总体 | survey_pmf = mean(individual_pmfs) | 所有评价的 PMF 取算术平均 |
+
+中文参考句两套并行（`formal`：非常不满意→非常满意；`colloquial`：差得远→特别好），`reference_set_id="mean"` 时取两套 PMF 均值，降低单一措辞的偏差。
+
+**嵌入是可插拔的诚实边界**：安装 `sentence-transformers` 时走语义嵌入；未安装时走确定性字符 n-gram 哈希，返回值明确标记 `embedding_mode="deterministic_hash"` / `semantic_fidelity="lexical_only"`，词汇零重叠导致分母为 0 时按最大熵回退为均匀分布并计入 `degraded_rows`，绝不冒充语义相似度。
+
+### 三层混合预测
+
+```mermaid
+flowchart LR
+    subgraph S2["System 2（慢）"]
+        LLM["LLM 生成合成消费者评价<br/>只输出文本，禁止数字评分"]
+    end
+    subgraph MEAS["测量层"]
+        SSR["SSR 评分<br/>文本 → 5 点 Likert PMF<br/>均值 / Top-2-box / 集中度"]
+    end
+    subgraph S1["System 1（快）"]
+        LY["Laya 快判<br/>choice · score · noul<br/>answer_confidence"]
+    end
+    subgraph FUSE["融合层"]
+        FU["保守规则：SSR 定基准<br/>Laya 可升/降一档<br/>STOP 永不被升级<br/>冲突取保守 + 记录"]
+    end
+    LLM --> SSR --> FU
+    SSR --> LY --> FU
+    FU --> OUT["样品/预售 · 改一款再测 · 停止"]
+```
+
+| 层 | 输入 | 产出 | 越界约束 |
+|---|---|---|---|
+| LLM | 需求 + 候选产品 + 卖点/短板 | 中文评价文本（默认 30 条） | 无 `AI_API_KEY` 时返回空列表，不伪造；文本里禁止数字评分 |
+| SSR | 评价文本 | PMF、满意度均值、Top-2-box、集中度 | 不调用外部服务；退化时显式披露 |
+| Laya | SSR 摘要 | 建议动作、预售概率、风险评分 | 不可用则如实标注，不做伪造判断 |
+| 融合 | 两层信号 | 最终动作 + 一致性置信度 | 一致性取「SSR 集中度与 Laya answer_confidence 的较小值」，合成评价再乘 0.7；它不是真实概率 |
+
+**关键纪律**：合成评价单独存 `satisfaction_predictions` 表，**永不回写需求可信度**——LLM 想象出来的好评不能变成「真实需求证据」。评价少于 20 条、出现退化行、Laya 不可用、两层冲突，全部进入 `warnings` 列表并在前端显示。
+
+### 满意度混合预测 API
+
+```bash
+# 1) 纯 SSR 评分：文本 → 5 点李克特 PMF（不调用任何外部服务）
+curl -X POST http://127.0.0.1:8000/api/ssr/rate \
+  -H 'Content-Type: application/json' \
+  -d '{"texts":["雨衣很长电脑包没湿","外观太丑像快递制服","还行吧"],"reference_set_id":"mean","temperature":1.0}'
+
+# 2) 参考句集合与来源
+curl http://127.0.0.1:8000/api/ssr/reference
+
+# 3) 三层状态：LLM 是否配置 / Laya 是否连接 / 嵌入模式
+curl http://127.0.0.1:8000/api/satisfaction/status
+
+# 4) 混合预测（提供真实评价时优先，不调用 LLM）
+curl -X POST http://127.0.0.1:8000/api/satisfaction/predict \
+  -H 'Content-Type: application/json' \
+  -d '{"demand_id":1,"product_name":"加长版雨衣","reviews":["特别好，电脑包没湿","非常满意","差得远"],"use_llm":false,"use_laya":false}'
+
+# 5) 预测历史
+curl http://127.0.0.1:8000/api/satisfaction/predictions
+```
+
+前端 **Tab 9** 展示状态、PMF 概率条、Laya 信号、融合动作与诚实边界警告。
+
+---
+
 ## 核心理念
 
 1. **增量优先于归因**：平台归因记录参与者，增量实验测量反事实。决策只认后者。
@@ -242,6 +321,11 @@ flowchart TB
         direction TB
         F["失败档案<br/>可搜索复用"]
     end
+    subgraph L8["⑧ 满意度预测层（旁路）"]
+        direction LR
+        GN["LLM 合成评价<br/>只出文本不造数字"] --> SR["SSR 评分<br/>Likert PMF"]
+        SR --> FZ["保守融合<br/>冲突取更保守"]
+    end
     L0 --> L1
     L1 --> L2
     L2 --> L3
@@ -251,6 +335,9 @@ flowchart TB
     L4 -. 实验结论回写为需求证据 .-> L0
     L4 -. 概率信号 .-> LY
     LY -. 冲突则 overridden .-> L4
+    L0 -. 需求 + 产品定义 .-> L8
+    L8 -. 满意度信号 .-> L4
+    SR -. 摘要交给快判 .-> LY
 ```
 
 ### 一次分析的调用链
@@ -284,6 +371,8 @@ sequenceDiagram
 |---|---|---|
 | `demand_ontology.py` | 需求对象、证据分级、幻觉折扣、完整性、状态机、假设草稿 | 不碰存储、不判统计显著性 |
 | `dual_mining.py` | 调研聚合、样本充足度、产品覆盖度、供给空白、机会评分与四象限建议 | 不生成需求证据的权重，不替代统计检验 |
+| `ssr_engine.py` | SSR 原文公式、Likert PMF、温度缩放、满意度摘要、嵌入降级 | 不调用 LLM / Laya、不做决策 |
+| `hybrid_predictor.py` | LLM 生成评价、Laya 快判、保守融合、警告披露 | 不回写需求可信度、不伪造模型输出 |
 | `app.py` | API 路由、示例数据初始化、需求回写 | 不写统计逻辑 |
 | `statistics_engine.py` | 样本量、z 检验、CI、MDE 反算、CUPED | 不做业务判断 |
 | `decision_engine.py` | 五道硬门禁、产能决策 | 不碰存储、不调模型 |
@@ -291,7 +380,7 @@ sequenceDiagram
 | `fast_decision.py` | 快判信号抽取、冲突标记、Monte Carlo 模拟 | 不覆盖硬规则 |
 | `ai_analyzer.py` | 规则解读、可选 LLM | 不产出新数字 |
 | `database.py` | SQLite CRUD | 不含业务规则 |
-| `static/index.html` | 六步单页界面 | 无外部 CDN 依赖 |
+| `static/index.html` | 九步单页界面 | 无外部 CDN 依赖 |
 
 ### 目录结构
 
@@ -302,17 +391,21 @@ ad-incrementality-lab/
 ├── models.py               # Pydantic v2 数据模型
 ├── demand_ontology.py      # 需求本体论引擎：证据分级 / 完整性 / 状态机
 ├── dual_mining.py          # 双端挖掘：调研聚合 × 产品覆盖 → 机会评分
+├── ssr_engine.py           # SSR 算法：Likert PMF / 温度缩放 / 满意度摘要
+├── hybrid_predictor.py     # LLM 评价 → SSR → Laya → 保守融合
 ├── statistics_engine.py    # 样本量 / z 检验 / 置信区间 / MDE / CUPED
 ├── decision_engine.py      # 产能决策规则 + 两个纪律
 ├── laya_client.py          # Laya System 1 决策引擎客户端
 ├── fast_decision.py        # 快思维层：秒级快判 + Monte Carlo 数据模拟
 ├── ai_analyzer.py          # AI 解读（规则优先，可选 LLM）
-├── database.py             # SQLite 持久化（含需求 / 证据 / 解法 / 调研 / 产品表）
-├── static/index.html       # 单页前端（8 个 Tab）
+├── database.py             # SQLite 持久化（含需求 / 证据 / 调研 / 产品 / 预测表）
+├── static/index.html       # 单页前端（9 个 Tab）
 ├── tests/test_engines.py   # 统计/决策引擎回归测试
 ├── tests/test_fast.py      # 快思维层测试（假客户端）
 ├── tests/test_ontology.py  # 需求本体引擎与回写闭环测试
 ├── tests/test_mining.py    # 双端挖掘测试
+├── tests/test_ssr.py       # SSR 公式性质与退化保护测试
+├── tests/test_hybrid.py    # 混合预测融合规则与降级路径测试
 ├── requirements.txt
 └── data/ad_lab.sqlite3     # 运行时生成
 ```
@@ -336,7 +429,7 @@ python app.py
 首次启动自动写入示例数据：3 条假设、3 个实验、1 条失败档案，雨衣需求本体案例（1 条需求、5 个解法、4 级证据、1 条本体派生假设），以及双端挖掘示例（6 条调研记录 + 3 个相关产品）。示例数据只在空库写入，重复启动不会产生重复记录。
 
 ```bash
-python -m pytest tests -q         # 48 passed
+python -m pytest tests -q         # 67 passed
 ```
 
 ---
@@ -393,6 +486,16 @@ curl -X POST http://127.0.0.1:8000/api/fast/simulate \
 
 # 6) 查看 Laya 连接状态
 curl http://127.0.0.1:8000/api/fast/status
+
+# 7) SSR 纯评分：评价文本 → 5 点李克特概率分布
+curl -X POST http://127.0.0.1:8000/api/ssr/rate \
+  -H 'Content-Type: application/json' \
+  -d '{"texts":["特别好，电脑包一点没湿","外观太丑像快递制服"]}'
+
+# 8) 混合预测：评价 → SSR → Laya → 保守融合
+curl -X POST http://127.0.0.1:8000/api/satisfaction/predict \
+  -H 'Content-Type: application/json' \
+  -d '{"product_name":"加长版雨衣","reviews":["特别好","还行","差得远"],"use_llm":false}'
 ```
 
 ### 步骤与代码映射
@@ -407,6 +510,9 @@ curl http://127.0.0.1:8000/api/fast/status
 | 纪律二：失败档案 | Tab 5 | `failure_archive` 表 + 关键词复用搜索 |
 | 快思维快判 | Tab 6 | `laya_client.py` + `fast_decision.quick_decide()` |
 | 数据模拟 | Tab 6 | `fast_decision.simulate()`，seed=42 可复现 |
+| 需求本体 | Tab 7 | `demand_ontology.py`：证据分级 + 状态机 + 假设草稿 |
+| 双端挖掘 | Tab 8 | `dual_mining.py`：调研 × 产品 → 机会分 |
+| 满意度混合预测 | Tab 9 | `ssr_engine.py` + `hybrid_predictor.py`：LLM → SSR → Laya → 融合 |
 
 ---
 
@@ -486,6 +592,12 @@ curl http://127.0.0.1:8001/health
 **Q：Laya 是什么？为什么用它做快判断？**
 Laya 是非自回归 System 1 决策引擎（[NandhaKishorM/laya](https://github.com/NandhaKishorM/laya)），一次前向传播输出 `choice` / `score` / `noul` 与校准概率，不生成文字，适合快消费者场景的秒级判断。本系统只把它当概率信号，最终动作由统计硬门禁决定，冲突时标记 `overridden=true`。
 
+**Q：SSR（Semantic Similarity Rating）是怎么把文字变成满意度评分的？**
+它不直接给一句话贴一个星级，而是先计算这句话与 5 个李克特参考句的嵌入余弦相似度 γ=(1+cos)/2，再减去最小相似度归一化成一个 5 维概率分布（PMF）；多条评价的 PMF 取平均得到总体满意度分布。本系统本地实现了 [pymc-labs/semantic-similarity-rating](https://github.com/pymc-labs/semantic-similarity-rating) 的原文公式，并支持温度缩放与 ε 平滑。中文参考句两套并行，避免单一措辞偏差。
+
+**Q：LLM 生成的合成客户评价能当真实调研用吗？**
+不能。本系统只让 LLM 生成评价文本，禁止它输出数字评分；合成评价单独存档且永不回写需求可信度，融合置信度额外乘 0.7 折扣。它用于「量产前模拟客户会怎么反应」，不能替代真实客户调研或增量实验。未配置 `AI_API_KEY` 时系统返回空评价并明确说明，不会伪造。
+
 **Q：这套系统适合什么人用？**
 广告投放优化、增长与用户运营、产品实验团队，以及需要向管理层回答「广告到底带来了多少新增销售」的市场负责人。前端为零依赖单页，`python app.py` 即可本地跑通，数据不出本机。
 
@@ -538,6 +650,8 @@ Laya 是非自回归 System 1 决策引擎（[NandhaKishorM/laya](https://github
 | Fleiss, *Statistical Methods for Rates and Proportions*, 3rd ed. | 两比例样本量公式 |
 | Deng et al., *Improving the Sensitivity of Online Controlled Experiments*, KDD 2013 | CUPED 方法 |
 | [NandhaKishorM/laya](https://github.com/NandhaKishorM/laya) + [Laya API 文档](https://laya-ai.com/zh/laya-api) | `/v1/systemone` 契约、`answer_confidence` 使用规则 |
+| [pymc-labs/semantic-similarity-rating](https://github.com/pymc-labs/semantic-similarity-rating)（MIT） | SSR 算法：`gamma_similarity` / `similarities_to_pmf` / `scale_pmf` 公式与 ReferenceRater 契约 |
+| Maier, Aslak, Fiaschi, Pappas, Wiecki (2025), *Measuring Synthetic Consumer Purchase Intent Using Embeddings-Similarity Ratings* | SSR 方法论文，合成消费者购买意愿的语义相似度评分 |
 
 **为什么不直接用现成项目**：GitHub 上的增量分析项目多为 Notebook，依赖 Criteo 等公开大文件，是分析脚本而非跟踪系统，缺少假设管理、失败档案、产能决策闭环。本系统改成「自己的实验数据 → 统计 → 决策 → 归档」闭环，可直接接入真实业务。
 
@@ -555,6 +669,8 @@ Laya 是非自回归 System 1 决策引擎（[NandhaKishorM/laya](https://github
 8. **Laya 只做快信号，不做终审**：硬规则不可被覆盖，避免为速度牺牲对照组纪律。
 9. **枚举归一化**：Laya 返回小写键（`scale`/`hold`），硬规则用大写枚举（`SCALE`/`KEEP_RUNNING`），比对前统一映射。
 10. **数据模拟固定 seed**：结果可复现。
+11. **SSR 本地实现而非 pip 装原包**：避开 sentence-transformers 与数百 MB 模型下载，离线可跑；公式逐行对齐原仓库，嵌入层可插拔并如实标注降级。
+12. **合成评价不进真实证据链**：LLM 生成的评价单独存档，不回写需求可信度；Laya 与 SSR 冲突时取更保守动作，`STOP` 永不被升级。
 
 ---
 
@@ -579,7 +695,13 @@ export LAYA_MODEL=""                            # 留空自动路由 checkpoint
 export LAYA_TIMEOUT_SECONDS="2"
 ```
 
-配置后重启 `python app.py`。未配置 LLM 时前端显示 `rule`，配置成功显示 `llm`。
+SSR 嵌入模型（可选，留空则用确定性字符哈希并标注 `lexical_only`）：
+
+```bash
+export SSR_EMBEDDING_MODEL="all-MiniLM-L6-v2"   # 需先 pip install sentence-transformers
+```
+
+配置后重启 `python app.py`。未配置 LLM 时前端显示 `rule`，配置成功显示 `llm`；未安装 sentence-transformers 时 Tab 9 状态栏显示 `deterministic_hash`。SSR 评分本身不依赖任何密钥。
 
 ---
 
@@ -589,9 +711,9 @@ export LAYA_TIMEOUT_SECONDS="2"
 python -m pytest tests -q
 ```
 
-48 项测试，覆盖样本量数量级、z 检验显著性、MDE 往返一致性、CUPED 方差缩减、五类决策分支、Laya 降级路径、冲突覆盖逻辑、模拟可复现性，需求本体的证据分级排序、体积饱和、信源折扣、幻觉警告、五要素完整性、状态机流转和实验回写闭环，以及双端挖掘的调研聚合、样本充足度分级、产品覆盖度、四象限机会建议和定价空间提示。快思维测试用假客户端，数据库测试用临时库，均不依赖外部服务。
+67 项测试，覆盖样本量数量级、z 检验显著性、MDE 往返一致性、CUPED 方差缩减、五类决策分支、Laya 降级路径、冲突覆盖逻辑、模拟可复现性，需求本体的证据分级排序、体积饱和、信源折扣、幻觉警告、五要素完整性、状态机流转和实验回写闭环，双端挖掘的调研聚合、样本充足度分级、产品覆盖度、四象限机会建议和定价空间提示，以及 SSR 的 γ 值域、PMF 归一化、ε 平滑、温度退化、双参考集均值、零重叠均匀分布回退、哈希确定性，混合预测的阈值分级、STOP 不升级、高风险降级、合成折扣、无数据降级、Laya 故障降级和冲突记录。快思维测试用假客户端，数据库测试用临时库，均不依赖外部服务。
 
-当前验证结果：`48 passed`。
+当前验证结果：`67 passed`。
 
 ---
 
@@ -602,3 +724,5 @@ python -m pytest tests -q
 - 聚合数据无法做 CUPED；若要启用，需要逐用户级的实验前协变量。
 - 统计显著只是因果证据的一部分，仍需确认随机分流与对照组独立性。
 - Laya 快判是概率信号，不是终审；`answer_confidence` 低于阈值时应视为低置信建议。
+- LLM 合成评价只用于量产前模拟，不能替代真实调研或增量实验；未配置密钥时系统不生成也不伪造。
+- SSR 在未安装 sentence-transformers 时使用字符哈希近似，语义保真度低；正式业务判断请安装语义模型并回测校准参考句与温度参数。

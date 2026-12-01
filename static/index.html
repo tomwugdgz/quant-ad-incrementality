@@ -85,6 +85,7 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
   <button data-tab="fast">6 快思维 Laya 模拟</button>
   <button data-tab="ontology">7 需求本体</button>
   <button data-tab="mining">8 双端挖掘</button>
+  <button data-tab="satisfaction">9 满意度混合预测</button>
 </nav>
 <main>
 
@@ -325,6 +326,37 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
     <h3>机会看板（机会分 = 需求强度 × 供给空白 × 定义完整性加成）</h3>
     <div class="fixed" style="margin-bottom:12px"><button class="ghost" id="op-refresh">刷新机会看板</button></div>
     <div id="op-list"></div>
+  </div>
+</section>
+
+<section id="satisfaction">
+  <div class="card">
+    <h2>客户满意度模拟与混合预测</h2>
+    <p class="sub">SSR 算法（pymc-labs，MIT）把评价文本转成 5 点李克特概率分布；LLM 只生成文本、不造数字；Laya System 1 给校准概率快判；融合规则冲突时取更保守动作。合成评价永不回写需求可信度。</p>
+    <p class="sub" id="sat-status">状态加载中…</p>
+  </div>
+  <div class="card">
+    <h3>发起预测</h3>
+    <p class="sub">评价框每行一条真实评价；留空且允许 LLM 时，才调用大模型生成合成消费者评价。</p>
+    <div class="row">
+      <div><label>关联需求</label><select id="sat-demand"></select></div>
+      <div><label>候选产品 / 卖点名</label><input id="sat-product" placeholder="加长版电脑包雨衣"></div>
+      <div><label>合成评价条数</label><input id="sat-n" value="30"></div>
+      <div><label>温度 T</label><input id="sat-temp" value="1.0"></div>
+    </div>
+    <div style="margin-top:10px"><textarea id="sat-reviews" style="min-height:110px" placeholder="每行一条真实评价，例如：\n雨衣很长，电脑包一点没湿\n外观太丑，像快递制服"></textarea></div>
+    <div class="row" style="margin-top:10px;font-size:13px">
+      <label style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="sat-llm" style="width:auto" checked>允许调用 LLM 生成合成评价</label>
+      <label style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="sat-laya" style="width:auto" checked>调用 Laya 快判</label>
+      <label style="display:flex;align-items:center;gap:4px;margin:0"><input type="checkbox" id="sat-save" style="width:auto" checked>保存到历史</label>
+    </div>
+    <div style="margin-top:12px"><button class="primary" id="sat-submit">开始混合预测</button></div>
+    <div id="sat-result"></div>
+  </div>
+  <div class="card">
+    <h3>预测历史</h3>
+    <div class="fixed" style="margin-bottom:12px"><button class="ghost" id="sat-refresh">刷新历史</button></div>
+    <div id="sat-history"></div>
   </div>
 </section>
 
@@ -751,6 +783,79 @@ async function loadOpportunities() {
 
 $('op-refresh').onclick = () => loadOpportunities();
 
+// ---------- Tab 9：SSR 满意度混合预测 ----------
+async function loadSatisfactionStatus() {
+  try {
+    const d = await api('/api/satisfaction/status');
+    $('sat-status').innerHTML =
+      'LLM：' + (d.llm_configured ? esc(d.llm_model) : '未配置（不会伪造生成）') +
+      ' ｜ Laya：' + (d.laya_available ? '已连接' : '不可用（降级为纯 SSR）') +
+      ' ｜ 嵌入：' + esc(d.embedding_mode) +
+      (d.embedding_mode === 'deterministic_hash' ? '（字符哈希近似，非语义嵌入）' : '');
+  } catch (e) { $('sat-status').textContent = '状态读取失败：' + e.message; }
+}
+
+function renderSatisfaction(d) {
+  const f = d.fused;
+  const color = {'SCALE_SAMPLE':'var(--ok)','ITERATE':'var(--warn)','STOP':'var(--bad)','NO_DATA':'var(--muted)'}[f.action] || 'var(--muted)';
+  let html = '<hr><div class="verdict ' + f.action + '"><b>混合预测：' + esc(f.action_zh) + '</b>' +
+    ' <span class="tag" style="background:' + color + '1a;color:' + color + '">' + esc(f.action) + '</span></div>';
+  html += '<div class="grid g4" style="margin-top:10px">' +
+    '<div class="metric"><div class="label">满意度均值</div><div class="value">' + (d.ssr ? d.ssr.mean_score : '-') + ' / 5</div></div>' +
+    '<div class="metric"><div class="label">Top-2-box 满意率</div><div class="value">' + (d.ssr ? (d.ssr.top2box * 100).toFixed(1) + '%' : '-') + '</div></div>' +
+    '<div class="metric"><div class="label">证据一致性</div><div class="value">' + (f.confidence * 100).toFixed(1) + '%</div></div>' +
+    '<div class="metric"><div class="label">动作来源</div><div class="hint" style="font-size:12px;margin-top:8px">SSR ' + esc(f.ssr_action || '-') + ' ／ Laya ' + esc(f.laya_action || '-') + (f.conflict ? '（冲突→保守）' : '') + '</div></div></div>';
+  if (d.ssr) {
+    const pmfObj = {};
+    ['1 非常不满','2 不满','3 一般','4 满意','5 非常满意'].forEach((k, i) => pmfObj[k] = d.ssr.pmf[i]);
+    html += '<h3>李克特分布（SSR PMF）</h3><div class="bar-wrap">' + probBars(pmfObj) + '</div>';
+    html += '<p class="sub">评价来源：' + esc(d.source) + ' ｜ 条数：' + d.ssr.n + ' ｜ 嵌入：' + esc(d.ssr.embedding_mode) + '</p>';
+  }
+  const l = d.laya || {};
+  html += '<h3>Laya 快判 <span class="tag">' + (l.available ? 'laya-fast' : 'fallback') + '</span></h3>';
+  if (l.available && l.signal) {
+    const s = l.signal;
+    html += '<p>建议动作：<b>' + esc(s.launch_decision || '-') + '</b> ｜ 预售概率 ' +
+      (s.worth_preorder_probability == null ? '-' : (s.worth_preorder_probability * 100).toFixed(1) + '%') +
+      ' ｜ 该答案校准度 ' + (s.worth_preorder_answer_confidence == null ? '-' : (s.worth_preorder_answer_confidence * 100).toFixed(1) + '%') +
+      ' ｜ 风险 ' + esc(s.risk_score == null ? '-' : s.risk_score) + ' ｜ ' + l.latency_ms + ' ms</p>';
+  }
+  html += '<p class="sub">' + esc(l.note || '') + '</p>';
+  if ((d.warnings || []).length) {
+    html += '<div class="verdict ITERATE" style="margin-top:10px"><b>诚实边界</b><ul>' + d.warnings.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul></div>';
+  }
+  html += '<p class="sub">' + esc(f.confidence_note || '') + '</p>';
+  return html;
+}
+
+$('sat-submit').onclick = async () => {
+  try {
+    const reviews = $('sat-reviews').value.split('\n').map(x => x.trim()).filter(Boolean);
+    const did = parseInt($('sat-demand').value) || null;
+    const d = await api('/api/satisfaction/predict', {method: 'POST', body: {
+      demand_id: did, product_name: $('sat-product').value || '候选产品',
+      reviews, n_synthetic: parseInt($('sat-n').value) || 30,
+      temperature: parseFloat($('sat-temp').value) || 1.0,
+      use_llm: $('sat-llm').checked, use_laya: $('sat-laya').checked, save: $('sat-save').checked
+    }});
+    $('sat-result').innerHTML = renderSatisfaction(d);
+    if ($('sat-save').checked) await loadPredictions();
+  } catch (e) { alert(e.message); }
+};
+
+async function loadPredictions() {
+  try {
+    const rows = await api('/api/satisfaction/predictions');
+    if (!rows.length) { $('sat-history').innerHTML = '<div class="empty">暂无预测记录。</div>'; return; }
+    $('sat-history').innerHTML = rows.map(r =>
+      '<div class="sub">#' + r.id + ' ｜ ' + esc(r.product_name) + ' ｜ ' + esc(r.source) +
+      ' ｜ ' + esc(r.fused_action) + ' ｜ 均值 ' + r.mean_score + ' ｜ 一致性 ' + (r.confidence * 100).toFixed(1) + '%' +
+      (r.conflict ? ' ｜ 冲突' : '') + ' ｜ ' + esc(r.created_at) + '</div>'
+    ).join('');
+  } catch (e) { $('sat-history').textContent = e.message; }
+}
+$('sat-refresh').onclick = () => loadPredictions();
+
 (async function init() {
   try {
     await loadHypotheses();
@@ -760,7 +865,10 @@ $('op-refresh').onclick = () => loadOpportunities();
     await loadLayaStatus();
     await loadDemands();
     await refreshMiningSelects();
+    $('sat-demand').innerHTML = $('sv-demand').innerHTML;
     await loadOpportunities();
+    await loadSatisfactionStatus();
+    await loadPredictions();
   } catch (e) {
     document.body.insertAdjacentHTML('afterbegin', '<div class="notice">初始化失败：' + esc(e.message) + '</div>');
   }

@@ -83,6 +83,31 @@ class ProductCreate(BaseModel):
     )
 
 
+# ---------- SSR 满意度与混合预测 ----------
+class SSRRateRequest(BaseModel):
+    """把消费者评价文本转成 5 点李克特概率分布。"""
+
+    texts: List[str] = Field(..., min_length=1)
+    reference_set_id: str = Field("mean", description="formal / colloquial / mean")
+    temperature: float = Field(1.0, gt=0, le=5)
+    epsilon: float = Field(0.0, ge=0)
+
+
+class SatisfactionPredictRequest(BaseModel):
+    """混合预测：LLM 生成评价 → SSR 量化 → Laya 快判 → 保守融合。"""
+
+    demand_id: Optional[int] = None
+    product_name: str = "候选产品"
+    reviews: List[str] = Field(default_factory=list, description="真实评价优先；为空时才调用 LLM")
+    n_synthetic: int = Field(30, ge=1, le=100)
+    persona: str = ""
+    temperature: float = Field(1.0, gt=0, le=5)
+    epsilon: float = Field(0.0, ge=0)
+    use_llm: bool = True
+    use_laya: bool = True
+    save: bool = True
+
+
 class Hypothesis(HypothesisCreate):
     id: int
     created_at: str
