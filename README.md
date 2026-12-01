@@ -793,4 +793,6 @@ python -m pytest tests -q
 | 2026-11-30 | `2045f17` | feat | 双端挖掘：客户调研数据（需求端）× 相关产品盘点（产品端）交叉；痛点提及率、动机分布、支付意愿、样本充足度分级；动机覆盖度、供给空白、价格带；机会分 + 四象限生产/运营建议；新增 Tab 8。 |
 | 2026-12-01 | `c98b1b5` | feat | 满意度混合预测：本地实现 `pymc-labs/semantic-similarity-rating` 的 SSR 公式（γ / PMF / 温度 / ε 平滑 / 双参考集），中文参考句两套并行，嵌入可插拔 + 降级披露；LLM 生成合成评价（只出文本不造数字）→ SSR 评分 → Laya 快判 → 保守融合；合成评价永不回写需求可信度；新增 Tab 9。 |
 
-累计 67 项自动化测试通过，覆盖统计、决策、需求本体、双端挖掘、SSR、混合预测与全部降级路径。当前远端：`https://github.com/tomwugdgz/quant-ad-incrementality`。
+| 2026-12-02 | `e52e479` | feat | 37% 最优停止决策模块接入主系统：`optimal_stopping_engine.py`（1/e 数学核心、诚实边界）、`stopping_sessions`/`stopping_candidates`/`stopping_decisions` 三表持久化、`/api/stopping/*` 六条路由、Tab 10 决策面板；观察期建基准、超基准即 `DECIDE_NOW`、一次决策纪律；明确与 A/B 五门禁的分工（选候选 vs 验增量）。新增 11 项测试。 |
+
+累计 78 项自动化测试通过，覆盖统计、决策、需求本体、双端挖掘、SSR、混合预测、37% 最优停止与全部降级路径。当前远端：`https://github.com/tomwugdgz/quant-ad-incrementality`。
